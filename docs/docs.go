@@ -5279,6 +5279,386 @@ const docTemplate = `{
                 }
             }
         },
+        "/spaces/{spaceId}/recurring-plans": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Plans waiting for a confirmation come first (by date), ended ones last. ` + "`" + `dueCount` + "`" + ` is the number of active plans due today in the user's time zone.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "List recurring salary and expense plans",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.ListResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "An INCOME plan (salary) is received into the chosen wallet, an EXPENSE plan is paid from it. Nothing is posted automatically: when a plan is due the user confirms it. ` + "`" + `categoryId` + "`" + ` must be a category of the same type.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Create a recurring plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Plan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/recurring.createRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.PlanDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "WALLET_NOT_FOUND, CATEGORY_NOT_FOUND",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "CATEGORY_TYPE_MISMATCH",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/recurring-plans/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Get a recurring plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.PlanDTO"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Transactions the plan already posted stay.",
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Delete a recurring plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Send only the fields to change; ` + "`" + `categoryId` + "`" + `, ` + "`" + `note` + "`" + ` and ` + "`" + `endDate` + "`" + ` accept null to clear. Changing the schedule, or resuming a paused plan (` + "`" + `isActive: true` + "`" + `), restarts counting from today, so the occurrences missed while paused are not owed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Update a recurring plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/recurring.updateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.PlanDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/recurring-plans/{id}/confirm": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Records the occurrence as a real INCOME or EXPENSE transaction on the plan's wallet (dated on its due day) and moves the plan to its next date. Send ` + "`" + `{}` + "`" + ` to use the plan's amount, or ` + "`" + `{\"amount\": \"...\"}` + "`" + ` to override it for this occurrence only. Refused when the plan is paused (RECURRING_PLAN_PAUSED), has ended (RECURRING_PLAN_ENDED) or is not due yet (RECURRING_NOT_DUE).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Confirm a due occurrence",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Optional amount override",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/recurring.confirmRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.ConfirmResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "RECURRING_PLAN_NOT_FOUND, WALLET_NOT_FOUND",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/recurring-plans/{id}/skip": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Moves an active plan past its next occurrence without recording anything (a month without rent, a missed salary).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Skip the next occurrence",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.PlanDTO"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "RECURRING_PLAN_PAUSED, RECURRING_PLAN_ENDED",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/spaces/{spaceId}/transactions": {
             "get": {
                 "security": [
@@ -9983,6 +10363,280 @@ const docTemplate = `{
                         "CASH",
                         "OTHER"
                     ]
+                }
+            }
+        },
+        "recurring.ConfirmResponse": {
+            "type": "object",
+            "properties": {
+                "plan": {
+                    "$ref": "#/definitions/recurring.PlanDTO"
+                },
+                "transactionId": {
+                    "type": "string"
+                }
+            }
+        },
+        "recurring.ListResponse": {
+            "type": "object",
+            "properties": {
+                "dueCount": {
+                    "description": "DueCount is how many active plans wait for a confirmation today (the sidebar badge).",
+                    "type": "integer"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/recurring.PlanDTO"
+                    }
+                }
+            }
+        },
+        "recurring.PlanDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "in the wallet's currency",
+                    "type": "string",
+                    "example": "5000000"
+                },
+                "categoryIcon": {
+                    "type": "string"
+                },
+                "categoryId": {
+                    "type": "string"
+                },
+                "categoryName": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "dayOfMonth": {
+                    "description": "MONTHLY only",
+                    "type": "integer"
+                },
+                "endDate": {
+                    "type": "string",
+                    "example": "2027-12-25"
+                },
+                "frequency": {
+                    "type": "string",
+                    "enum": [
+                        "WEEKLY",
+                        "MONTHLY",
+                        "YEARLY"
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "isActive": {
+                    "type": "boolean"
+                },
+                "isDue": {
+                    "description": "active and NextDueDate is today or earlier (the user's today)",
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "INCOME",
+                        "EXPENSE"
+                    ]
+                },
+                "name": {
+                    "type": "string"
+                },
+                "nextDueDate": {
+                    "description": "NextDueDate is the next occurrence waiting to be confirmed or skipped; null once the plan has ended.",
+                    "type": "string",
+                    "example": "2026-12-25"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "startDate": {
+                    "type": "string",
+                    "example": "2026-12-25"
+                },
+                "status": {
+                    "description": "Status is ACTIVE, PAUSED or ENDED.",
+                    "type": "string",
+                    "enum": [
+                        "ACTIVE",
+                        "PAUSED",
+                        "ENDED"
+                    ]
+                },
+                "walletCurrency": {
+                    "type": "string",
+                    "example": "IDR"
+                },
+                "walletDeleted": {
+                    "description": "WalletDeleted: the wallet was deleted; edit the plan to pick another before confirming.",
+                    "type": "boolean"
+                },
+                "walletIcon": {
+                    "type": "string"
+                },
+                "walletId": {
+                    "type": "string"
+                },
+                "walletName": {
+                    "type": "string"
+                }
+            }
+        },
+        "recurring.confirmRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "Amount overrides the plan's amount for this occurrence only.",
+                    "type": "string",
+                    "example": "5200000"
+                }
+            }
+        },
+        "recurring.createRequest": {
+            "type": "object",
+            "required": [
+                "amount",
+                "frequency",
+                "kind",
+                "name",
+                "walletId"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "5000000"
+                },
+                "categoryId": {
+                    "type": "string"
+                },
+                "dayOfMonth": {
+                    "description": "DayOfMonth (MONTHLY only, 1 to 31) defaults to the start date's day; a short month runs on its last day.",
+                    "type": "integer"
+                },
+                "endDate": {
+                    "type": "string",
+                    "example": "2027-12-25"
+                },
+                "frequency": {
+                    "type": "string",
+                    "enum": [
+                        "WEEKLY",
+                        "MONTHLY",
+                        "YEARLY"
+                    ]
+                },
+                "isActive": {
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "INCOME",
+                        "EXPENSE"
+                    ]
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "note": {
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "startDate": {
+                    "description": "StartDate defaults to the user's today. Occurrences are counted from today at the earliest: a plan never starts with a backlog.",
+                    "type": "string",
+                    "example": "2026-12-25"
+                },
+                "walletId": {
+                    "type": "string"
+                }
+            }
+        },
+        "recurring.opt-int": {
+            "type": "object",
+            "properties": {
+                "set": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "integer"
+                }
+            }
+        },
+        "recurring.opt-string": {
+            "type": "object",
+            "properties": {
+                "set": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "recurring.updateRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "categoryId": {
+                    "description": "null clears it",
+                    "type": "string"
+                },
+                "dayOfMonth": {
+                    "$ref": "#/definitions/recurring.opt-int"
+                },
+                "endDate": {
+                    "description": "null clears it",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/recurring.opt-string"
+                        }
+                    ]
+                },
+                "frequency": {
+                    "type": "string",
+                    "enum": [
+                        "WEEKLY",
+                        "MONTHLY",
+                        "YEARLY"
+                    ]
+                },
+                "isActive": {
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "INCOME",
+                        "EXPENSE"
+                    ]
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "note": {
+                    "description": "null clears it",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/recurring.opt-string"
+                        }
+                    ]
+                },
+                "startDate": {
+                    "type": "string"
+                },
+                "walletId": {
+                    "type": "string"
                 }
             }
         },

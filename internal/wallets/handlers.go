@@ -2,6 +2,7 @@ package wallets
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -130,6 +131,11 @@ func sharedInToDTO(w SharedIn) WalletDTO {
 	d.MyShareBps = &bps
 	mb := money.NewAmount(w.MyBalance, w.Currency)
 	d.MyBalance = &mb
+	// A member only sees their own percentage of the money, never the wallet total.
+	d.Balance = mb
+	d.Available = mb
+	d.Reserved = money.NewAmount(decimal.Zero, w.Currency)
+	d.OverReserved = false
 	return d
 }
 
@@ -417,7 +423,24 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	wl, err := h.svc.Get(r.Context(), spaces.SpaceIDFromContext(r.Context()), id)
+	spaceID := spaces.SpaceIDFromContext(r.Context())
+	wl, err := h.svc.Get(r.Context(), spaceID, id)
+	if errors.Is(err, errWalletNF) {
+		// A member of a shared wallet can view it through the space it is attached to.
+		if sis, lerr := h.svc.ListSharedIn(r.Context(), spaceID); lerr == nil {
+			for _, si := range sis {
+				if si.ID == id {
+					user, _ := auth.UserFromContext(r.Context())
+					d := sharedInToDTO(si)
+					if prefs, perr := h.svc.PrefsOf(r.Context(), user.ID, id); perr == nil {
+						d.DisplayPrefs = prefs
+					}
+					writeJSON(w, http.StatusOK, d)
+					return
+				}
+			}
+		}
+	}
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -661,6 +684,8 @@ type ParticipantDTO struct {
 	Status      string    `json:"status" enums:"ACTIVE,INVITED,DECLINED,REMOVED"`
 	IsMe        bool      `json:"isMe"`
 	InvitedAt   time.Time `json:"invitedAt"`
+	// Amount is this person's part of the wallet balance, in the wallet's currency.
+	Amount money.Amount `json:"amount" swaggertype:"string"`
 }
 
 func toParticipantDTOs(ps []ParticipantView) []ParticipantDTO {
@@ -669,6 +694,7 @@ func toParticipantDTOs(ps []ParticipantView) []ParticipantDTO {
 		out = append(out, ParticipantDTO{
 			ID: p.ID, Role: p.Role, DisplayName: p.DisplayName, Email: p.Email, SharePct: bpsPct(p.ShareBps),
 			ShareBps: p.ShareBps, Status: p.Status, IsMe: p.IsMe, InvitedAt: p.InvitedAt,
+			Amount: money.NewAmount(p.Amount, p.Currency),
 		})
 	}
 	return out
@@ -681,7 +707,7 @@ type ParticipantsResponse struct {
 
 // participants godoc
 //
-//	@Summary	List who a wallet is shared with (owner only)
+//	@Summary	List who a wallet is shared with (owner, or a member with emails masked)
 //	@Tags		wallet-sharing
 //	@Security	BearerAuth
 //	@Produce	json

@@ -2626,6 +2626,10 @@ definitions:
     type: object
   wallets.ParticipantDTO:
     properties:
+      amount:
+        description: Amount is this person's part of the wallet balance, in the wallet's
+          currency.
+        type: string
       displayName:
         type: string
       email:
@@ -6865,7 +6869,7 @@ paths:
             $ref: '#/definitions/httpx.ErrorEnvelope'
       security:
       - BearerAuth: []
-      summary: List who a wallet is shared with (owner only)
+      summary: List who a wallet is shared with (owner, or a member with emails masked)
       tags:
       - wallet-sharing
     put:

@@ -5770,7 +5770,7 @@ const docTemplate = `{
                 "tags": [
                     "wallet-sharing"
                 ],
-                "summary": "List who a wallet is shared with (owner only)",
+                "summary": "List who a wallet is shared with (owner, or a member with emails masked)",
                 "parameters": [
                     {
                         "type": "string",
@@ -9805,6 +9805,10 @@ const docTemplate = `{
         "wallets.ParticipantDTO": {
             "type": "object",
             "properties": {
+                "amount": {
+                    "description": "Amount is this person's part of the wallet balance, in the wallet's currency.",
+                    "type": "string"
+                },
                 "displayName": {
                     "type": "string"
                 },

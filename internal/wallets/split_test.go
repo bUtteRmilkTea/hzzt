@@ -109,7 +109,7 @@ func TestSplit_TransferToWallet_SplitsDestinationSide(t *testing.T) {
 	toCur := "USD"
 	tr := sqlc.Transaction{
 		Type: "TRANSFER", Amount: d("400"), Currency: "USD",
-		WalletID: uuid.NullUUID{UUID: src, Valid: true},
+		WalletID:   uuid.NullUUID{UUID: src, Valid: true},
 		ToWalletID: uuid.NullUUID{UUID: dst, Valid: true}, ToAmount: decimal.NullDecimal{Decimal: d("400"), Valid: true}, ToCurrency: &toCur,
 	}
 	parts, err := Split(tr, dst, participants(2000, 8000))

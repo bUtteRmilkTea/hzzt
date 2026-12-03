@@ -83,7 +83,42 @@ type Investment struct {
 	CreatedAt          time.Time           `json:"created_at"`
 	UpdatedAt          time.Time           `json:"updated_at"`
 	DeletedAt          *time.Time          `json:"deleted_at"`
-	Wrapper            *string             `json:"wrapper"`
+	AccountID          uuid.NullUUID       `json:"account_id"`
+}
+
+type InvestmentAccount struct {
+	ID          uuid.UUID  `json:"id"`
+	SpaceID     uuid.UUID  `json:"space_id"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	IsShared    bool       `json:"is_shared"`
+	ArchivedAt  *time.Time `json:"archived_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	CreatedByID uuid.UUID  `json:"created_by_id"`
+}
+
+type InvestmentAccountParticipant struct {
+	ID              uuid.UUID     `json:"id"`
+	AccountID       uuid.UUID     `json:"account_id"`
+	Role            string        `json:"role"`
+	UserID          uuid.NullUUID `json:"user_id"`
+	DisplayName     string        `json:"display_name"`
+	Email           *string       `json:"email"`
+	ShareBps        int32         `json:"share_bps"`
+	Status          string        `json:"status"`
+	AttachedSpaceID uuid.NullUUID `json:"attached_space_id"`
+	InvitedAt       time.Time     `json:"invited_at"`
+	RespondedAt     *time.Time    `json:"responded_at"`
+}
+
+type InvestmentAccountShareChange struct {
+	ID          uuid.UUID `json:"id"`
+	AccountID   uuid.UUID `json:"account_id"`
+	ChangedByID uuid.UUID `json:"changed_by_id"`
+	Before      []byte    `json:"before"`
+	After       []byte    `json:"after"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type InvestmentParticipant struct {
@@ -126,11 +161,10 @@ type InvestmentWrapperAllocation struct {
 	ID          uuid.UUID `json:"id"`
 	SpaceID     uuid.UUID `json:"space_id"`
 	AssetType   string    `json:"asset_type"`
-	WrapperKey  string    `json:"wrapper_key"`
-	Label       string    `json:"label"`
 	PctBps      int32     `json:"pct_bps"`
 	UpdatedByID uuid.UUID `json:"updated_by_id"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	AccountID   uuid.UUID `json:"account_id"`
 }
 
 type JobRun struct {

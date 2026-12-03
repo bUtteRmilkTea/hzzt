@@ -134,7 +134,7 @@ func (s *Service) AssetSummary(ctx context.Context, spaceID, viewer uuid.UUID) (
 	sum := inv.Summary
 	out.Investments = &sum
 	warn(sum.Warnings)
-	for _, c := range investments.Group(out.Currency, inv.Items).Categories {
+	for _, c := range investments.Group(out.Currency, inv.Items, nil).Categories {
 		out.Categories = append(out.Categories, CategoryLine{AssetType: c.AssetType, Label: c.Label, Value: c.Value, Cost: c.Cost,
 			PL: c.UnrealizedPL, PLPct: c.UnrealizedPLPct, Pct: c.PctOfTotal})
 	}

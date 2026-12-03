@@ -50,12 +50,17 @@ func (s *Service) Trades(ctx context.Context, spaceID, viewer, id uuid.UUID, cur
 		return TradeHistory{}, err
 	}
 	if inv.SpaceID != spaceID { // shared in: the viewer must be a participant attached to this space
-		if _, err := s.q.GetViewerParticipation(ctx, sqlc.GetViewerParticipationParams{
-			InvestmentID: inv.ID, UserID: uuid.NullUUID{UUID: viewer, Valid: true}, AttachedSpaceID: uuid.NullUUID{UUID: spaceID, Valid: true},
-		}); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return TradeHistory{}, errInvestmentNF
-			}
+		uid := uuid.NullUUID{UUID: viewer, Valid: true}
+		att := uuid.NullUUID{UUID: spaceID, Valid: true}
+		_, err := s.q.GetViewerParticipation(ctx, sqlc.GetViewerParticipationParams{InvestmentID: inv.ID, UserID: uid, AttachedSpaceID: att})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Not shared directly: effective sharing via a grouped account instead.
+			_, err = s.q.GetViewerAccountParticipation(ctx, sqlc.GetViewerAccountParticipationParams{ID: inv.ID, UserID: uid, AttachedSpaceID: att})
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return TradeHistory{}, errInvestmentNF
+		}
+		if err != nil {
 			return TradeHistory{}, err
 		}
 	}

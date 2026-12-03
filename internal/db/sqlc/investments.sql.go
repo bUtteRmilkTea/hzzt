@@ -17,13 +17,13 @@ const createInvestment = `-- name: CreateInvestment :one
 INSERT INTO investments (
     space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price,
     manual_price, fees, manual_current_value, purchase_date,
-    manual_fx_rate, details, created_by_id, instrument_id, wrapper
+    manual_fx_rate, details, created_by_id, instrument_id, account_id
 ) VALUES (
     $1, $2, $3, $4, $13, $5, $6, $7, $8,
     $9, $10, $14, $15,
     $16, $11, $12, $17, $18
 )
-RETURNING id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, wrapper
+RETURNING id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, account_id
 `
 
 type CreateInvestmentParams struct {
@@ -44,7 +44,7 @@ type CreateInvestmentParams struct {
 	PurchaseDate       *time.Time          `json:"purchase_date"`
 	ManualFxRate       decimal.NullDecimal `json:"manual_fx_rate"`
 	InstrumentID       uuid.NullUUID       `json:"instrument_id"`
-	Wrapper            *string             `json:"wrapper"`
+	AccountID          uuid.NullUUID       `json:"account_id"`
 }
 
 func (q *Queries) CreateInvestment(ctx context.Context, arg CreateInvestmentParams) (Investment, error) {
@@ -66,7 +66,7 @@ func (q *Queries) CreateInvestment(ctx context.Context, arg CreateInvestmentPara
 		arg.PurchaseDate,
 		arg.ManualFxRate,
 		arg.InstrumentID,
-		arg.Wrapper,
+		arg.AccountID,
 	)
 	var i Investment
 	err := row.Scan(
@@ -92,13 +92,13 @@ func (q *Queries) CreateInvestment(ctx context.Context, arg CreateInvestmentPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
-		&i.Wrapper,
+		&i.AccountID,
 	)
 	return i, err
 }
 
 const getInvestment = `-- name: GetInvestment :one
-SELECT id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, wrapper FROM investments WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
+SELECT id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, account_id FROM investments WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
 `
 
 type GetInvestmentParams struct {
@@ -132,13 +132,13 @@ func (q *Queries) GetInvestment(ctx context.Context, arg GetInvestmentParams) (I
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
-		&i.Wrapper,
+		&i.AccountID,
 	)
 	return i, err
 }
 
 const getInvestmentByID = `-- name: GetInvestmentByID :one
-SELECT id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, wrapper FROM investments WHERE id = $1 AND deleted_at IS NULL
+SELECT id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, account_id FROM investments WHERE id = $1 AND deleted_at IS NULL
 `
 
 // Any live investment, regardless of space (for participant flows).
@@ -168,13 +168,13 @@ func (q *Queries) GetInvestmentByID(ctx context.Context, id uuid.UUID) (Investme
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
-		&i.Wrapper,
+		&i.AccountID,
 	)
 	return i, err
 }
 
 const getInvestmentForUpdate = `-- name: GetInvestmentForUpdate :one
-SELECT id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, wrapper FROM investments WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL FOR UPDATE
+SELECT id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, account_id FROM investments WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL FOR UPDATE
 `
 
 type GetInvestmentForUpdateParams struct {
@@ -208,13 +208,13 @@ func (q *Queries) GetInvestmentForUpdate(ctx context.Context, arg GetInvestmentF
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
-		&i.Wrapper,
+		&i.AccountID,
 	)
 	return i, err
 }
 
 const getInvestmentForViewer = `-- name: GetInvestmentForViewer :one
-SELECT i.id, i.space_id, i.asset_type, i.price_mode, i.name, i.symbol, i.icon, i.quote_currency, i.quantity, i.avg_buy_price, i.manual_price, i.fees, i.manual_current_value, i.purchase_date, i.manual_fx_rate, i.details, i.instrument_id, i.is_shared, i.created_by_id, i.created_at, i.updated_at, i.deleted_at, i.wrapper FROM investments i
+SELECT i.id, i.space_id, i.asset_type, i.price_mode, i.name, i.symbol, i.icon, i.quote_currency, i.quantity, i.avg_buy_price, i.manual_price, i.fees, i.manual_current_value, i.purchase_date, i.manual_fx_rate, i.details, i.instrument_id, i.is_shared, i.created_by_id, i.created_at, i.updated_at, i.deleted_at, i.account_id FROM investments i
 WHERE i.id = $1 AND i.deleted_at IS NULL
   AND (
     i.space_id = $2
@@ -222,6 +222,11 @@ WHERE i.id = $1 AND i.deleted_at IS NULL
       SELECT 1 FROM investment_participants p
       WHERE p.investment_id = i.id AND p.status = 'ACTIVE' AND p.role = 'PARTICIPANT'
         AND p.user_id = $3 AND p.attached_space_id = $2
+    )
+    OR EXISTS (
+      SELECT 1 FROM investment_account_participants ap
+      WHERE ap.account_id = i.account_id AND ap.status = 'ACTIVE' AND ap.role = 'PARTICIPANT'
+        AND ap.user_id = $3 AND ap.attached_space_id = $2
     )
   )
 `
@@ -232,7 +237,8 @@ type GetInvestmentForViewerParams struct {
 	UserID  uuid.NullUUID `json:"user_id"`
 }
 
-// An investment the viewer owns through this space, or that is shared with them and attached to this space.
+// An investment the viewer owns through this space, or that is shared with them and attached to
+// this space — either directly (its own participants) or via a shared account it belongs to.
 func (q *Queries) GetInvestmentForViewer(ctx context.Context, arg GetInvestmentForViewerParams) (Investment, error) {
 	row := q.db.QueryRow(ctx, getInvestmentForViewer, arg.ID, arg.SpaceID, arg.UserID)
 	var i Investment
@@ -259,7 +265,41 @@ func (q *Queries) GetInvestmentForViewer(ctx context.Context, arg GetInvestmentF
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
-		&i.Wrapper,
+		&i.AccountID,
+	)
+	return i, err
+}
+
+const getViewerAccountParticipation = `-- name: GetViewerAccountParticipation :one
+SELECT ap.id, ap.account_id, ap.role, ap.user_id, ap.display_name, ap.email, ap.share_bps, ap.status, ap.attached_space_id, ap.invited_at, ap.responded_at FROM investment_account_participants ap
+JOIN investments i ON i.account_id = ap.account_id
+WHERE i.id = $1 AND ap.user_id = $2 AND ap.attached_space_id = $3
+  AND ap.status = 'ACTIVE' AND ap.role = 'PARTICIPANT'
+`
+
+type GetViewerAccountParticipationParams struct {
+	ID              uuid.UUID     `json:"id"`
+	UserID          uuid.NullUUID `json:"user_id"`
+	AttachedSpaceID uuid.NullUUID `json:"attached_space_id"`
+}
+
+// The viewer's live participant row of the investment's shared account (effective sharing via
+// an account instead of the investment's own participants), as seen from the attached space.
+func (q *Queries) GetViewerAccountParticipation(ctx context.Context, arg GetViewerAccountParticipationParams) (InvestmentAccountParticipant, error) {
+	row := q.db.QueryRow(ctx, getViewerAccountParticipation, arg.ID, arg.UserID, arg.AttachedSpaceID)
+	var i InvestmentAccountParticipant
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Role,
+		&i.UserID,
+		&i.DisplayName,
+		&i.Email,
+		&i.ShareBps,
+		&i.Status,
+		&i.AttachedSpaceID,
+		&i.InvitedAt,
+		&i.RespondedAt,
 	)
 	return i, err
 }
@@ -297,19 +337,28 @@ func (q *Queries) GetViewerParticipation(ctx context.Context, arg GetViewerParti
 }
 
 const listInvestments = `-- name: ListInvestments :many
-SELECT id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, wrapper FROM investments
+SELECT id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, account_id FROM investments
 WHERE space_id = $1 AND deleted_at IS NULL
   AND ($2::text IS NULL OR asset_type = $2::text)
+  AND ($3::uuid IS NULL OR account_id = $3::uuid)
+  AND ($4::bool IS NULL OR account_id IS NULL)
 ORDER BY created_at, id
 `
 
 type ListInvestmentsParams struct {
-	SpaceID   uuid.UUID `json:"space_id"`
-	AssetType *string   `json:"asset_type"`
+	SpaceID       uuid.UUID     `json:"space_id"`
+	AssetType     *string       `json:"asset_type"`
+	AccountID     uuid.NullUUID `json:"account_id"`
+	UngroupedOnly *bool         `json:"ungrouped_only"`
 }
 
 func (q *Queries) ListInvestments(ctx context.Context, arg ListInvestmentsParams) ([]Investment, error) {
-	rows, err := q.db.Query(ctx, listInvestments, arg.SpaceID, arg.AssetType)
+	rows, err := q.db.Query(ctx, listInvestments,
+		arg.SpaceID,
+		arg.AssetType,
+		arg.AccountID,
+		arg.UngroupedOnly,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +389,7 @@ func (q *Queries) ListInvestments(ctx context.Context, arg ListInvestmentsParams
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
-			&i.Wrapper,
+			&i.AccountID,
 		); err != nil {
 			return nil, err
 		}
@@ -410,9 +459,9 @@ UPDATE investments SET
     quantity = $7, avg_buy_price = $8, manual_price = $9, fees = $10,
     manual_current_value = $13, purchase_date = $14,
     manual_fx_rate = $15,
-    details = $11, wrapper = $16, updated_at = now()
+    details = $11, account_id = $16, updated_at = now()
 WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
-RETURNING id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, wrapper
+RETURNING id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, account_id
 `
 
 type UpdateInvestmentParams struct {
@@ -431,7 +480,7 @@ type UpdateInvestmentParams struct {
 	ManualCurrentValue decimal.NullDecimal `json:"manual_current_value"`
 	PurchaseDate       *time.Time          `json:"purchase_date"`
 	ManualFxRate       decimal.NullDecimal `json:"manual_fx_rate"`
-	Wrapper            *string             `json:"wrapper"`
+	AccountID          uuid.NullUUID       `json:"account_id"`
 }
 
 // Full replacement of the editable columns: the service computes the final values.
@@ -452,7 +501,7 @@ func (q *Queries) UpdateInvestment(ctx context.Context, arg UpdateInvestmentPara
 		arg.ManualCurrentValue,
 		arg.PurchaseDate,
 		arg.ManualFxRate,
-		arg.Wrapper,
+		arg.AccountID,
 	)
 	var i Investment
 	err := row.Scan(
@@ -478,7 +527,7 @@ func (q *Queries) UpdateInvestment(ctx context.Context, arg UpdateInvestmentPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
-		&i.Wrapper,
+		&i.AccountID,
 	)
 	return i, err
 }
@@ -486,7 +535,7 @@ func (q *Queries) UpdateInvestment(ctx context.Context, arg UpdateInvestmentPara
 const updateInvestmentPosition = `-- name: UpdateInvestmentPosition :one
 UPDATE investments SET quantity = $3, avg_buy_price = $4, fees = $5, details = $6, updated_at = now()
 WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
-RETURNING id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, wrapper
+RETURNING id, space_id, asset_type, price_mode, name, symbol, icon, quote_currency, quantity, avg_buy_price, manual_price, fees, manual_current_value, purchase_date, manual_fx_rate, details, instrument_id, is_shared, created_by_id, created_at, updated_at, deleted_at, account_id
 `
 
 type UpdateInvestmentPositionParams struct {
@@ -531,7 +580,7 @@ func (q *Queries) UpdateInvestmentPosition(ctx context.Context, arg UpdateInvest
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
-		&i.Wrapper,
+		&i.AccountID,
 	)
 	return i, err
 }

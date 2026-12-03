@@ -12,17 +12,17 @@ import (
 )
 
 const deleteWrapperAllocation = `-- name: DeleteWrapperAllocation :execrows
-DELETE FROM investment_wrapper_allocations WHERE space_id = $1 AND asset_type = $2 AND wrapper_key = $3
+DELETE FROM investment_wrapper_allocations WHERE space_id = $1 AND asset_type = $2 AND account_id = $3
 `
 
 type DeleteWrapperAllocationParams struct {
-	SpaceID    uuid.UUID `json:"space_id"`
-	AssetType  string    `json:"asset_type"`
-	WrapperKey string    `json:"wrapper_key"`
+	SpaceID   uuid.UUID `json:"space_id"`
+	AssetType string    `json:"asset_type"`
+	AccountID uuid.UUID `json:"account_id"`
 }
 
 func (q *Queries) DeleteWrapperAllocation(ctx context.Context, arg DeleteWrapperAllocationParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteWrapperAllocation, arg.SpaceID, arg.AssetType, arg.WrapperKey)
+	result, err := q.db.Exec(ctx, deleteWrapperAllocation, arg.SpaceID, arg.AssetType, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}
@@ -30,53 +30,32 @@ func (q *Queries) DeleteWrapperAllocation(ctx context.Context, arg DeleteWrapper
 }
 
 const getWrapperAllocation = `-- name: GetWrapperAllocation :one
-SELECT id, space_id, asset_type, wrapper_key, label, pct_bps, updated_by_id, updated_at FROM investment_wrapper_allocations WHERE space_id = $1 AND asset_type = $2 AND wrapper_key = $3
+SELECT id, space_id, asset_type, pct_bps, updated_by_id, updated_at, account_id FROM investment_wrapper_allocations WHERE space_id = $1 AND asset_type = $2 AND account_id = $3
 `
 
 type GetWrapperAllocationParams struct {
-	SpaceID    uuid.UUID `json:"space_id"`
-	AssetType  string    `json:"asset_type"`
-	WrapperKey string    `json:"wrapper_key"`
+	SpaceID   uuid.UUID `json:"space_id"`
+	AssetType string    `json:"asset_type"`
+	AccountID uuid.UUID `json:"account_id"`
 }
 
 func (q *Queries) GetWrapperAllocation(ctx context.Context, arg GetWrapperAllocationParams) (InvestmentWrapperAllocation, error) {
-	row := q.db.QueryRow(ctx, getWrapperAllocation, arg.SpaceID, arg.AssetType, arg.WrapperKey)
+	row := q.db.QueryRow(ctx, getWrapperAllocation, arg.SpaceID, arg.AssetType, arg.AccountID)
 	var i InvestmentWrapperAllocation
 	err := row.Scan(
 		&i.ID,
 		&i.SpaceID,
 		&i.AssetType,
-		&i.WrapperKey,
-		&i.Label,
 		&i.PctBps,
 		&i.UpdatedByID,
 		&i.UpdatedAt,
+		&i.AccountID,
 	)
 	return i, err
 }
 
-const latestWrapperLabel = `-- name: LatestWrapperLabel :one
-SELECT wrapper::text AS label FROM investments
-WHERE space_id = $1 AND asset_type = $2 AND deleted_at IS NULL AND lower(wrapper) = $3::text
-ORDER BY updated_at DESC, id LIMIT 1
-`
-
-type LatestWrapperLabelParams struct {
-	SpaceID   uuid.UUID `json:"space_id"`
-	AssetType string    `json:"asset_type"`
-	Column3   string    `json:"column_3"`
-}
-
-// The most recently written casing of a wrapper among the space's live investments of an asset type.
-func (q *Queries) LatestWrapperLabel(ctx context.Context, arg LatestWrapperLabelParams) (string, error) {
-	row := q.db.QueryRow(ctx, latestWrapperLabel, arg.SpaceID, arg.AssetType, arg.Column3)
-	var label string
-	err := row.Scan(&label)
-	return label, err
-}
-
 const listWrapperAllocations = `-- name: ListWrapperAllocations :many
-SELECT id, space_id, asset_type, wrapper_key, label, pct_bps, updated_by_id, updated_at FROM investment_wrapper_allocations WHERE space_id = $1 ORDER BY asset_type, wrapper_key
+SELECT id, space_id, asset_type, pct_bps, updated_by_id, updated_at, account_id FROM investment_wrapper_allocations WHERE space_id = $1 ORDER BY asset_type, account_id
 `
 
 func (q *Queries) ListWrapperAllocations(ctx context.Context, spaceID uuid.UUID) ([]InvestmentWrapperAllocation, error) {
@@ -92,11 +71,10 @@ func (q *Queries) ListWrapperAllocations(ctx context.Context, spaceID uuid.UUID)
 			&i.ID,
 			&i.SpaceID,
 			&i.AssetType,
-			&i.WrapperKey,
-			&i.Label,
 			&i.PctBps,
 			&i.UpdatedByID,
 			&i.UpdatedAt,
+			&i.AccountID,
 		); err != nil {
 			return nil, err
 		}
@@ -121,36 +99,35 @@ func (q *Queries) LockWrapperCategory(ctx context.Context, dollar_1 string) erro
 
 const sumWrapperAllocations = `-- name: SumWrapperAllocations :one
 SELECT COALESCE(sum(pct_bps), 0)::int AS assigned_bps FROM investment_wrapper_allocations
-WHERE space_id = $1 AND asset_type = $2 AND wrapper_key <> $3
+WHERE space_id = $1 AND asset_type = $2 AND account_id <> $3
 `
 
 type SumWrapperAllocationsParams struct {
-	SpaceID    uuid.UUID `json:"space_id"`
-	AssetType  string    `json:"asset_type"`
-	WrapperKey string    `json:"wrapper_key"`
+	SpaceID   uuid.UUID `json:"space_id"`
+	AssetType string    `json:"asset_type"`
+	AccountID uuid.UUID `json:"account_id"`
 }
 
-// Basis points already assigned in an asset type, leaving one wrapper out.
+// Basis points already assigned in an asset type, leaving one account out.
 func (q *Queries) SumWrapperAllocations(ctx context.Context, arg SumWrapperAllocationsParams) (int32, error) {
-	row := q.db.QueryRow(ctx, sumWrapperAllocations, arg.SpaceID, arg.AssetType, arg.WrapperKey)
+	row := q.db.QueryRow(ctx, sumWrapperAllocations, arg.SpaceID, arg.AssetType, arg.AccountID)
 	var assigned_bps int32
 	err := row.Scan(&assigned_bps)
 	return assigned_bps, err
 }
 
 const upsertWrapperAllocation = `-- name: UpsertWrapperAllocation :one
-INSERT INTO investment_wrapper_allocations (space_id, asset_type, wrapper_key, label, pct_bps, updated_by_id)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (space_id, asset_type, wrapper_key)
-DO UPDATE SET label = EXCLUDED.label, pct_bps = EXCLUDED.pct_bps, updated_by_id = EXCLUDED.updated_by_id, updated_at = now()
-RETURNING id, space_id, asset_type, wrapper_key, label, pct_bps, updated_by_id, updated_at
+INSERT INTO investment_wrapper_allocations (space_id, asset_type, account_id, pct_bps, updated_by_id)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (space_id, asset_type, account_id)
+DO UPDATE SET pct_bps = EXCLUDED.pct_bps, updated_by_id = EXCLUDED.updated_by_id, updated_at = now()
+RETURNING id, space_id, asset_type, pct_bps, updated_by_id, updated_at, account_id
 `
 
 type UpsertWrapperAllocationParams struct {
 	SpaceID     uuid.UUID `json:"space_id"`
 	AssetType   string    `json:"asset_type"`
-	WrapperKey  string    `json:"wrapper_key"`
-	Label       string    `json:"label"`
+	AccountID   uuid.UUID `json:"account_id"`
 	PctBps      int32     `json:"pct_bps"`
 	UpdatedByID uuid.UUID `json:"updated_by_id"`
 }
@@ -159,8 +136,7 @@ func (q *Queries) UpsertWrapperAllocation(ctx context.Context, arg UpsertWrapper
 	row := q.db.QueryRow(ctx, upsertWrapperAllocation,
 		arg.SpaceID,
 		arg.AssetType,
-		arg.WrapperKey,
-		arg.Label,
+		arg.AccountID,
 		arg.PctBps,
 		arg.UpdatedByID,
 	)
@@ -169,11 +145,10 @@ func (q *Queries) UpsertWrapperAllocation(ctx context.Context, arg UpsertWrapper
 		&i.ID,
 		&i.SpaceID,
 		&i.AssetType,
-		&i.WrapperKey,
-		&i.Label,
 		&i.PctBps,
 		&i.UpdatedByID,
 		&i.UpdatedAt,
+		&i.AccountID,
 	)
 	return i, err
 }

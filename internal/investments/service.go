@@ -165,6 +165,16 @@ func (s *Service) ListWith(ctx context.Context, spaceID uuid.UUID, assetType str
 			myParticipant[inv.ID] = r.MyParticipantID
 			invs = append(invs, inv)
 		}
+		viaAccount, err := s.q.ListSharedInInvestmentsViaAccount(ctx, sqlc.ListSharedInInvestmentsViaAccountParams{AttachedSpaceID: uuid.NullUUID{UUID: spaceID, Valid: true}, AssetType: t})
+		if err != nil {
+			return ListResult{}, err
+		}
+		for _, r := range viaAccount {
+			inv := sharedInAccountRow(r)
+			sharedIn = append(sharedIn, inv)
+			myParticipant[inv.ID] = r.MyParticipantID
+			invs = append(invs, inv)
+		}
 	}
 
 	prices, err := s.marketPrices(ctx, invs)
@@ -215,28 +225,68 @@ func sharedInRow(r sqlc.ListSharedInInvestmentsRow) sqlc.Investment {
 		ManualPrice: r.ManualPrice, Fees: r.Fees, ManualCurrentValue: r.ManualCurrentValue, PurchaseDate: r.PurchaseDate,
 		ManualFxRate: r.ManualFxRate, Details: r.Details,
 		InstrumentID: r.InstrumentID, IsShared: r.IsShared, CreatedByID: r.CreatedByID, CreatedAt: r.CreatedAt,
-		UpdatedAt: r.UpdatedAt, DeletedAt: r.DeletedAt, Wrapper: r.Wrapper,
+		UpdatedAt: r.UpdatedAt, DeletedAt: r.DeletedAt, AccountID: r.AccountID,
+	}
+}
+
+// sharedInAccountRow copies the investment columns out of a shared-via-account listing row
+// (same shape as sharedInRow, for investments inherited through a shared account's participants
+// instead of the investment's own).
+func sharedInAccountRow(r sqlc.ListSharedInInvestmentsViaAccountRow) sqlc.Investment {
+	return sqlc.Investment{
+		ID: r.ID, SpaceID: r.SpaceID, AssetType: r.AssetType, PriceMode: r.PriceMode, Name: r.Name, Symbol: r.Symbol,
+		Icon: r.Icon, QuoteCurrency: r.QuoteCurrency, Quantity: r.Quantity, AvgBuyPrice: r.AvgBuyPrice,
+		ManualPrice: r.ManualPrice, Fees: r.Fees, ManualCurrentValue: r.ManualCurrentValue, PurchaseDate: r.PurchaseDate,
+		ManualFxRate: r.ManualFxRate, Details: r.Details,
+		InstrumentID: r.InstrumentID, IsShared: r.IsShared, CreatedByID: r.CreatedByID, CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt, DeletedAt: r.DeletedAt, AccountID: r.AccountID,
 	}
 }
 
 // participantsOf loads the live participants of every shared investment in invs.
 func (s *Service) participantsOf(ctx context.Context, invs []sqlc.Investment) (map[uuid.UUID][]sqlc.InvestmentParticipant, error) {
 	var ids []uuid.UUID
+	accountIDs := make([]uuid.UUID, 0, len(invs))
+	accountOf := map[uuid.UUID]uuid.UUID{} // investment id → its account id, for grouped-but-unshared-investment holdings
 	for _, i := range invs {
 		if i.IsShared {
 			ids = append(ids, i.ID)
 		}
+		if i.AccountID.Valid {
+			accountIDs = append(accountIDs, i.AccountID.UUID)
+			accountOf[i.ID] = i.AccountID.UUID
+		}
 	}
 	out := map[uuid.UUID][]sqlc.InvestmentParticipant{}
-	if len(ids) == 0 {
-		return out, nil
+	if len(ids) > 0 {
+		rows, err := s.q.ListLiveParticipantsForInvestments(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[r.InvestmentID] = append(out[r.InvestmentID], r)
+		}
 	}
-	rows, err := s.q.ListLiveParticipantsForInvestments(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		out[r.InvestmentID] = append(out[r.InvestmentID], r)
+	// Effective share resolution (D-15): a holding grouped into a shared account inherits the
+	// account's shares, unless it already has its own (the two are mutually exclusive by the
+	// invariant enforced in resolveAccountAssignment/SetParticipants).
+	if len(accountIDs) > 0 {
+		rows, err := s.q.ListLiveAccountParticipantsForAccounts(ctx, accountIDs)
+		if err != nil {
+			return nil, err
+		}
+		byAccount := map[uuid.UUID][]sqlc.InvestmentAccountParticipant{}
+		for _, r := range rows {
+			byAccount[r.AccountID] = append(byAccount[r.AccountID], r)
+		}
+		for invID, accID := range accountOf {
+			if len(out[invID]) > 0 {
+				continue // the investment has its own participants; the account's don't apply
+			}
+			if ap, ok := byAccount[accID]; ok && len(ap) > 1 {
+				out[invID] = accountParticipantsAsInvestment(ap, invID)
+			}
+		}
 	}
 	return out, nil
 }
@@ -277,13 +327,25 @@ func (s *Service) Get(ctx context.Context, spaceID, viewer, id uuid.UUID) (Item,
 	part, err := s.q.GetViewerParticipation(ctx, sqlc.GetViewerParticipationParams{
 		InvestmentID: inv.ID, UserID: uuid.NullUUID{UUID: viewer, Valid: true}, AttachedSpaceID: uuid.NullUUID{UUID: spaceID, Valid: true},
 	})
+	switch {
+	case err == nil:
+		partID := part.ID
+		return s.itemIn(ctx, inv, spaceID, viewer, func(p sqlc.InvestmentParticipant) bool { return p.ID == partID }, OwnershipSharedIn)
+	case !errors.Is(err, pgx.ErrNoRows):
+		return Item{}, err
+	}
+	// Not shared directly: effective sharing via a grouped account instead (D-15).
+	accPart, err := s.q.GetViewerAccountParticipation(ctx, sqlc.GetViewerAccountParticipationParams{
+		ID: inv.ID, UserID: uuid.NullUUID{UUID: viewer, Valid: true}, AttachedSpaceID: uuid.NullUUID{UUID: spaceID, Valid: true},
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, errInvestmentNF
 	}
 	if err != nil {
 		return Item{}, err
 	}
-	return s.itemIn(ctx, inv, spaceID, viewer, func(p sqlc.InvestmentParticipant) bool { return p.ID == part.ID }, OwnershipSharedIn)
+	accPartID := accPart.ID
+	return s.itemIn(ctx, inv, spaceID, viewer, func(p sqlc.InvestmentParticipant) bool { return p.ID == accPartID }, OwnershipSharedIn)
 }
 
 // item values one owned investment from its owner's point of view.
@@ -340,6 +402,10 @@ func (s *Service) Create(ctx context.Context, spaceID, userID uuid.UUID, spec Sp
 	if err != nil {
 		return Item{}, err
 	}
+	accountID, err := s.resolveAccountAssignment(ctx, s.q, spaceID, spec.AccountID, spec.AssetType, false)
+	if err != nil {
+		return Item{}, err
+	}
 	insert := func(q *sqlc.Queries) (sqlc.Investment, error) {
 		return q.CreateInvestment(ctx, sqlc.CreateInvestmentParams{
 			SpaceID: spaceID, AssetType: spec.AssetType, PriceMode: spec.PriceMode, Name: spec.Name, Symbol: spec.Symbol,
@@ -347,7 +413,7 @@ func (s *Service) Create(ctx context.Context, spaceID, userID uuid.UUID, spec Sp
 			ManualPrice: spec.ManualPrice, Fees: spec.Fees, ManualCurrentValue: toNullDecimal(spec.ManualCurrentValue),
 			PurchaseDate: spec.PurchaseDate,
 			ManualFxRate: toNullDecimal(spec.ManualFxRate), Details: details, CreatedByID: userID,
-			InstrumentID: instrument, Wrapper: spec.Wrapper,
+			InstrumentID: instrument, AccountID: accountID,
 		})
 	}
 
@@ -547,12 +613,16 @@ func (s *Service) Update(ctx context.Context, space sqlc.Space, userID, id uuid.
 		if err != nil {
 			return err
 		}
+		accountID, err := s.resolveAccountAssignment(ctx, q, space.ID, spec.AccountID, spec.AssetType, cur.IsShared)
+		if err != nil {
+			return err
+		}
 		out, err = q.UpdateInvestment(ctx, sqlc.UpdateInvestmentParams{
 			ID: id, SpaceID: space.ID, PriceMode: spec.PriceMode, Name: spec.Name, Symbol: spec.Symbol, Icon: spec.Icon,
 			QuoteCurrency: spec.QuoteCurrency, Quantity: spec.Quantity, AvgBuyPrice: spec.AvgBuyPrice,
 			ManualPrice: spec.ManualPrice, Fees: spec.Fees, ManualCurrentValue: toNullDecimal(spec.ManualCurrentValue),
 			PurchaseDate: spec.PurchaseDate,
-			ManualFxRate: toNullDecimal(spec.ManualFxRate), Details: details, Wrapper: spec.Wrapper,
+			ManualFxRate: toNullDecimal(spec.ManualFxRate), Details: details, AccountID: accountID,
 		})
 		if err != nil {
 			return err

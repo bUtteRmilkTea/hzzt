@@ -21,6 +21,7 @@ import (
 	"github.com/JonathanRainee/hzzt/internal/db"
 	"github.com/JonathanRainee/hzzt/internal/db/sqlc"
 	"github.com/JonathanRainee/hzzt/internal/goals"
+	"github.com/JonathanRainee/hzzt/internal/investmentaccounts"
 	"github.com/JonathanRainee/hzzt/internal/investments"
 	"github.com/JonathanRainee/hzzt/internal/manualassets"
 	"github.com/JonathanRainee/hzzt/internal/marketdata"
@@ -148,6 +149,8 @@ func run() error {
 	defer stopSnapshots()
 	transfersHandler := transfers.NewHandler(transfers.NewService(pool, transactionsSvc, investmentsSvc, manualAssetsSvc, nil), authSvc, spacesSvc)
 	investmentsHandler := investments.NewHandler(investmentsSvc, authSvc, spacesSvc, investments.DefaultLimits())
+	investmentAccountsSvc := investmentaccounts.NewService(pool, investmentsSvc, nil)
+	investmentAccountsHandler := investmentaccounts.NewHandler(investmentAccountsSvc, authSvc, spacesSvc)
 	marketHandler := marketdata.NewHandler(marketSvc, authSvc, marketdata.DefaultLimits())
 	stopMarket, err := marketSvc.StartJobs(ctx, log)
 	if err != nil {
@@ -162,7 +165,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           server.NewRouter(cfg, log, sqlc.New(pool), authHandler.Mount, usersHandler.Mount, spacesHandler.Mount, currencyHandler.Mount, categoriesHandler.Mount, walletsHandler.Mount, transactionsHandler.Mount, transfersHandler.Mount, investmentsHandler.Mount, marketHandler.Mount, manualAssetsHandler.Mount, networthHandler.Mount, goalsHandler.Mount, dashboardHandler.Mount),
+		Handler:           server.NewRouter(cfg, log, sqlc.New(pool), authHandler.Mount, usersHandler.Mount, spacesHandler.Mount, currencyHandler.Mount, categoriesHandler.Mount, walletsHandler.Mount, transactionsHandler.Mount, transfersHandler.Mount, investmentsHandler.Mount, investmentAccountsHandler.Mount, marketHandler.Mount, manualAssetsHandler.Mount, networthHandler.Mount, goalsHandler.Mount, dashboardHandler.Mount),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

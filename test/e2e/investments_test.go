@@ -186,7 +186,7 @@ func TestInvestmentTypesEndpoint(t *testing.T) {
 	assert.True(t, crypto.SupportsAutoPrice)
 	idStock := metas[by["ID_STOCK"]]
 	assert.Equal(t, "IDR", *idStock.QuoteCurrency)
-	assert.False(t, idStock.SupportsAutoPrice, "D-04: no automatic prices for Indonesian stocks")
+	assert.True(t, idStock.SupportsAutoPrice, "Indonesian stocks are priced by Marketstack")
 	assert.Equal(t, "LOTS", idStock.QuantityMode)
 	assert.Equal(t, 100, *idStock.LotSize)
 	assert.True(t, metas[by["US_STOCK"]].SupportsAutoPrice)
@@ -290,7 +290,7 @@ func TestCreateEachInvestmentType(t *testing.T) {
 		assert.NotNil(t, got.Valuation.PriceAsOf)
 		assert.NotNil(t, got.InstrumentID)
 
-		for _, body := range []map[string]any{clone(bbca, "priceMode", "AUTO"),
+		for _, body := range []map[string]any{
 			{"assetType": "MUTUAL_FUND", "name": "F", "quantity": "1", "priceMode": "AUTO", "details": map[string]any{"fundType": "EQUITY"}}} {
 			res := e.post(body)
 			require.Equal(t, http.StatusUnprocessableEntity, res.Status, string(res.Body))

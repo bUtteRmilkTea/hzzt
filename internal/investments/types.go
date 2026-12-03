@@ -129,7 +129,7 @@ var Metas = []TypeMeta{
 		},
 	},
 	{
-		AssetType: TypeIDStock, Label: "Indonesian stock", QuoteCurrency: sp("IDR"), SupportsAutoPrice: false,
+		AssetType: TypeIDStock, Label: "Indonesian stock", QuoteCurrency: sp("IDR"), SupportsAutoPrice: true,
 		QuantityMode: QuantityLots, QuantityScale: 0, LotSize: ip(LotSize), SymbolRequired: true, DefaultIcon: "🇮🇩",
 		DetailFields: []FieldMeta{
 			{Name: "lots", Label: "Lots (up to 1 decimal)", Kind: "DECIMAL", Required: true},

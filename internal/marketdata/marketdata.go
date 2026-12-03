@@ -22,6 +22,7 @@ import (
 	"github.com/JonathanRainee/hzzt/internal/investments"
 	"github.com/JonathanRainee/hzzt/internal/marketdata/coinmarketcap"
 	"github.com/JonathanRainee/hzzt/internal/marketdata/jobs"
+	"github.com/JonathanRainee/hzzt/internal/marketdata/marketstack"
 	"github.com/JonathanRainee/hzzt/internal/marketdata/massive"
 	"github.com/JonathanRainee/hzzt/internal/platform/apperror"
 )
@@ -30,6 +31,8 @@ import (
 const (
 	ProviderCMC     = "CMC"
 	ProviderMassive = "MASSIVE"
+	// ProviderMarketstack prices Indonesian (IDX) stocks, in IDR.
+	ProviderMarketstack = "MARKETSTACK"
 
 	KindCrypto = "CRYPTO"
 	KindStock  = "STOCK"
@@ -42,12 +45,16 @@ const (
 	JobCryptoPrice   = "cmc.crypto_prices"
 	JobStockEOD      = "massive.eod_prices"
 	JobStockSnapshot = "massive.snapshot_prices"
+	JobIDStock       = "marketstack.id_stock_prices"
 )
 
 // Error codes owned by this package (see plan Appendix B).
 const (
 	CodeInstrumentNotFound = "INSTRUMENT_NOT_FOUND"
 )
+
+// idCloseOffset places an IDX session's close (16:00 WIB = 09:00 UTC) on its trading date.
+const idCloseOffset = 9 * time.Hour
 
 // DefaultRefreshMinutes is how often crypto prices are refreshed (CMC_REFRESH_MINUTES).
 const DefaultRefreshMinutes = 15
@@ -79,6 +86,11 @@ type Crypto interface {
 	Prices(ctx context.Context, ids []int64) (map[int64]coinmarketcap.Quote, int, error)
 }
 
+// IDStocks is the Marketstack capability the service needs; *marketstack.Client satisfies it.
+type IDStocks interface {
+	Latest(ctx context.Context, tickers []string) (map[string]marketstack.Quote, error)
+}
+
 // DB is what the service needs; *pgxpool.Pool and pgx.Tx both satisfy it.
 type DB interface {
 	sqlc.DBTX
@@ -89,8 +101,10 @@ type DB interface {
 type Options struct {
 	Crypto Crypto
 	// Stocks and Strategy are set together; with Stocks set and no Strategy, EOD is used.
-	Stocks         StockProvider
-	Strategy       PriceStrategy
+	Stocks   StockProvider
+	Strategy PriceStrategy
+	// IDStocks prices ID_STOCK investments (end of day, IDR); nil when MARKETSTACK_API_KEY is not set.
+	IDStocks       IDStocks
 	Log            zerolog.Logger
 	RefreshMinutes int
 	Now            func() time.Time
@@ -127,7 +141,9 @@ func NewService(database DB, o Options) *Service {
 }
 
 // Enabled reports whether any provider is configured.
-func (s *Service) Enabled() bool { return s.opts.Crypto != nil || s.opts.Stocks != nil }
+func (s *Service) Enabled() bool {
+	return s.opts.Crypto != nil || s.opts.Stocks != nil || s.opts.IDStocks != nil
+}
 
 var errDisabled = apperror.Upstream("Market data is not configured on this server")
 
@@ -136,6 +152,8 @@ func providerKind(assetType string) (provider, kind string, ok bool) {
 	switch assetType {
 	case investments.TypeCrypto:
 		return ProviderCMC, KindCrypto, true
+	case investments.TypeIDStock:
+		return ProviderMarketstack, KindStock, true
 	case investments.TypeUSStock:
 		return ProviderMassive, KindStock, true
 	case investments.TypeGlobalETF:
@@ -268,6 +286,58 @@ func (s *Service) SearchStocks(ctx context.Context, query, kind string, limit in
 	return s.searchLocal(ctx, ProviderMassive, kind, q, limit)
 }
 
+// SearchIDStocks finds IDX tickers. Provider has no search endpoint, so local
+// instruments (cached from earlier lookups) are searched first and, when there is
+// no exact ticker hit, the query is looked up as a ticker (BBCA → BBCA.JK) and
+// cached with the name the provider reports. A failing provider never fails the search.
+func (s *Service) SearchIDStocks(ctx context.Context, query string, limit int) ([]Instrument, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return []Instrument{}, nil
+	}
+	local, err := s.searchLocal(ctx, ProviderMarketstack, KindStock, q, limit)
+	if err != nil || s.opts.IDStocks == nil {
+		return local, err
+	}
+	for _, l := range local {
+		if strings.EqualFold(l.Symbol, q) {
+			return local, nil
+		}
+	}
+	if strings.ContainsAny(q, " .") || len(q) > 6 || !s.shouldSearchRemote("ID|"+strings.ToLower(q)) {
+		return local, nil
+	}
+	s.markSearched("ID|" + strings.ToLower(q))
+	if _, err := s.lookupIDStock(ctx, s.q, q); err != nil {
+		s.opts.Log.Warn().Err(err).Msg("remote IDX ticker lookup failed; serving local results")
+		return local, nil
+	}
+	return s.searchLocal(ctx, ProviderMarketstack, KindStock, q, limit)
+}
+
+// lookupIDStock asks Marketstack for one ticker and caches it as an instrument and (as a
+// side benefit) stores its first price. It reports whether the ticker exists.
+func (s *Service) lookupIDStock(ctx context.Context, q *sqlc.Queries, ticker string) (bool, error) {
+	res, err := s.opts.IDStocks.Latest(ctx, []string{ticker})
+	if err != nil {
+		return false, err
+	}
+	qt, ok := res[strings.ToUpper(ticker)]
+	if !ok {
+		return false, nil
+	}
+	name := qt.Name
+	if name == "" {
+		name = qt.Symbol
+	}
+	err = q.UpsertInstruments(ctx, sqlc.UpsertInstrumentsParams{
+		Provider: ProviderMarketstack, Kind: KindStock, Currency: "IDR",
+		ExternalIds: []string{qt.Symbol}, Symbols: []string{qt.Symbol}, Names: []string{name},
+		Ranks: []int32{0}, Actives: []bool{true},
+	})
+	return err == nil, err
+}
+
 func (s *Service) shouldSearchRemote(key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -331,6 +401,13 @@ func (s *Service) ResolveInstrument(ctx context.Context, assetType string, expli
 			m, err = best()
 		}
 	}
+	if errors.Is(err, pgx.ErrNoRows) && provider == ProviderMarketstack && s.opts.IDStocks != nil {
+		if found, rerr := s.lookupIDStock(ctx, s.q, symbol); rerr != nil {
+			s.opts.Log.Warn().Err(rerr).Str("symbol", symbol).Msg("remote IDX ticker lookup failed")
+		} else if found {
+			m, err = best()
+		}
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, apperror.Unprocessable(CodeInstrumentNotFound,
 			fmt.Sprintf("No instrument matches the symbol %s; pick one from the search and send its instrumentId", symbol))
@@ -371,6 +448,7 @@ type target struct {
 	provider   string
 	externalID string
 	symbol     string
+	currency   string
 }
 
 func (s *Service) targets(ctx context.Context, q *sqlc.Queries, provider string) ([]target, error) {
@@ -380,26 +458,31 @@ func (s *Service) targets(ctx context.Context, q *sqlc.Queries, provider string)
 	}
 	out := make([]target, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, target{id: r.ID, provider: provider, externalID: r.ExternalID, symbol: r.Symbol})
+		out = append(out, target{id: r.ID, provider: provider, externalID: r.ExternalID, symbol: r.Symbol, currency: r.Currency})
 	}
 	return out, nil
 }
 
 // storeQuote upserts one price.
-func storeQuote(ctx context.Context, q *sqlc.Queries, id uuid.UUID, qt Quote) error {
-	return q.UpsertMarketPrice(ctx, sqlc.UpsertMarketPriceParams{InstrumentID: id, Price: qt.Price, Currency: "USD", AsOf: qt.AsOf})
+func storeQuote(ctx context.Context, q *sqlc.Queries, id uuid.UUID, currency string, qt Quote) error {
+	if currency == "" {
+		currency = "USD"
+	}
+	return q.UpsertMarketPrice(ctx, sqlc.UpsertMarketPriceParams{InstrumentID: id, Price: qt.Price, Currency: currency, AsOf: qt.AsOf})
 }
 
 // fetchAndStore gets prices for the targets from their providers and upserts
 // them; it returns how many were stored.
 func (s *Service) fetchAndStore(ctx context.Context, q *sqlc.Queries, ts []target) (int, error) {
-	var cmc, stocks []target
+	var cmc, stocks, idStocks []target
 	for _, t := range ts {
 		switch t.provider {
 		case ProviderCMC:
 			cmc = append(cmc, t)
 		case ProviderMassive:
 			stocks = append(stocks, t)
+		case ProviderMarketstack:
+			idStocks = append(idStocks, t)
 		}
 	}
 	stored := 0
@@ -426,7 +509,7 @@ func (s *Service) fetchAndStore(ctx context.Context, q *sqlc.Queries, ts []targe
 			return stored, err
 		}
 		for id, qt := range quotes {
-			if err := storeQuote(ctx, q, byExt[id].id, Quote{Price: qt.Price, AsOf: qt.AsOf}); err != nil {
+			if err := storeQuote(ctx, q, byExt[id].id, byExt[id].currency, Quote{Price: qt.Price, AsOf: qt.AsOf}); err != nil {
 				return stored, err
 			}
 			stored++
@@ -449,7 +532,32 @@ func (s *Service) fetchAndStore(ctx context.Context, q *sqlc.Queries, ts []targe
 		}
 		for sym, qt := range quotes {
 			if t, ok := bySym[sym]; ok {
-				if err := storeQuote(ctx, q, t.id, qt); err != nil {
+				if err := storeQuote(ctx, q, t.id, t.currency, qt); err != nil {
+					return stored, err
+				}
+				stored++
+			}
+		}
+	}
+
+	if len(idStocks) > 0 {
+		if s.opts.IDStocks == nil {
+			return stored, errors.New("indonesian stock prices are not configured (MARKETSTACK_API_KEY)")
+		}
+		tickers := make([]string, len(idStocks))
+		byTicker := map[string]target{}
+		for i, t := range idStocks {
+			tickers[i] = t.externalID
+			byTicker[t.externalID] = t
+		}
+		quotes, err := s.opts.IDStocks.Latest(ctx, tickers)
+		if err != nil {
+			return stored, err
+		}
+		for sym, qt := range quotes {
+			if t, ok := byTicker[sym]; ok {
+				asOf := qt.Day.Add(idCloseOffset)
+				if err := storeQuote(ctx, q, t.id, "IDR", Quote{Price: qt.Price, AsOf: asOf}); err != nil {
 					return stored, err
 				}
 				stored++
@@ -497,6 +605,22 @@ func (s *Service) RefreshStockPrices(ctx context.Context) (jobs.Result, error) {
 	})
 }
 
+// RefreshIDStockPrices is the scheduled Indonesian stock job: one Marketstack
+// call for every live AUTO ID_STOCK holding (a free plan allows ~100 calls a month).
+func (s *Service) RefreshIDStockPrices(ctx context.Context) (jobs.Result, error) {
+	if s.opts.IDStocks == nil {
+		return jobs.Result{}, errDisabled
+	}
+	return s.runner.Run(ctx, JobIDStock, func(ctx context.Context, tx pgx.Tx) (int, error) {
+		q := sqlc.New(tx)
+		ts, err := s.targets(ctx, q, ProviderMarketstack)
+		if err != nil {
+			return 0, err
+		}
+		return s.fetchAndStore(ctx, q, ts)
+	})
+}
+
 // RefreshPrice fetches one instrument's price now (on-demand refresh).
 func (s *Service) RefreshPrice(ctx context.Context, instrumentID uuid.UUID) error {
 	if !s.Enabled() {
@@ -509,7 +633,7 @@ func (s *Service) RefreshPrice(ctx context.Context, instrumentID uuid.UUID) erro
 	if err != nil {
 		return err
 	}
-	n, err := s.fetchAndStore(ctx, s.q, []target{{id: m.ID, provider: m.Provider, externalID: m.ExternalID, symbol: m.Symbol}})
+	n, err := s.fetchAndStore(ctx, s.q, []target{{id: m.ID, provider: m.Provider, externalID: m.ExternalID, symbol: m.Symbol, currency: m.Currency}})
 	if err != nil {
 		s.opts.Log.Warn().Err(err).Str("instrument", m.Symbol).Msg("on-demand price refresh failed")
 		return apperror.Upstream("The price provider could not be reached; the last known price is kept")
@@ -550,6 +674,9 @@ func (s *Service) MarketPrices(ctx context.Context, ids []uuid.UUID) (map[uuid.U
 		if r.Provider == ProviderMassive && s.opts.Strategy != nil {
 			mp.StaleAfter = s.opts.Strategy.StaleAfter(now)
 		}
+		if r.Provider == ProviderMarketstack {
+			mp.StaleAfter = EODStaleAfter
+		}
 		if r.Provider == ProviderCMC {
 			mp.StaleAfter = CryptoStaleAfter(s.opts.RefreshMinutes)
 		}
@@ -566,7 +693,7 @@ func (s *Service) MarketPrices(ctx context.Context, ids []uuid.UUID) (map[uuid.U
 // returned function stops the scheduler.
 func (s *Service) StartJobs(ctx context.Context, log zerolog.Logger) (stop func(), err error) {
 	if !s.Enabled() {
-		log.Info().Msg("market data disabled: neither CMC_API_KEY nor MASSIVE_API_KEY is set")
+		log.Info().Msg("market data disabled: none of CMC_API_KEY, MASSIVE_API_KEY, MARKETSTACK_API_KEY is set")
 		return func() {}, nil
 	}
 	run := func(name string, fn func(context.Context) error) {
@@ -597,6 +724,12 @@ func (s *Service) StartJobs(ctx context.Context, log zerolog.Logger) (stop func(
 		}
 		log.Info().Str("mode", st.Mode()).Str("schedule", st.Schedule()).Msg("stock price refresh scheduled")
 	}
+	if s.opts.IDStocks != nil {
+		// 11:30 UTC = 18:30 WIB, after the IDX close (16:00 WIB) once the day's bars are out; weekdays only.
+		if err := add("30 11 * * 1-5", JobIDStock, func(ctx context.Context) error { _, err := s.RefreshIDStockPrices(ctx); return err }); err != nil {
+			return nil, err
+		}
+	}
 	c.Start()
 	go func() { // never block startup on a provider
 		if s.opts.Crypto != nil {
@@ -607,6 +740,9 @@ func (s *Service) StartJobs(ctx context.Context, log zerolog.Logger) (stop func(
 				_, err := s.RefreshCryptoPrices(ctx)
 				return err
 			})
+		}
+		if s.opts.IDStocks != nil {
+			run("marketstack.boot", func(ctx context.Context) error { _, err := s.RefreshIDStockPrices(ctx); return err })
 		}
 		if s.opts.Stocks != nil {
 			run("massive.boot", func(ctx context.Context) error { _, err := s.RefreshStockPrices(ctx); return err })

@@ -14,7 +14,7 @@ import (
 )
 
 const autoPricedByProvider = `-- name: AutoPricedByProvider :many
-SELECT DISTINCT i.id, i.external_id, i.symbol
+SELECT DISTINCT i.id, i.external_id, i.symbol, i.currency
 FROM investments inv
 JOIN market_instruments i ON i.id = inv.instrument_id
 WHERE inv.deleted_at IS NULL AND inv.price_mode = 'AUTO' AND i.provider = $1 AND i.active
@@ -25,6 +25,7 @@ type AutoPricedByProviderRow struct {
 	ID         uuid.UUID `json:"id"`
 	ExternalID string    `json:"external_id"`
 	Symbol     string    `json:"symbol"`
+	Currency   string    `json:"currency"`
 }
 
 // Distinct instruments of live AUTO investments for one provider (any kind).
@@ -37,7 +38,12 @@ func (q *Queries) AutoPricedByProvider(ctx context.Context, provider string) ([]
 	items := []AutoPricedByProviderRow{}
 	for rows.Next() {
 		var i AutoPricedByProviderRow
-		if err := rows.Scan(&i.ID, &i.ExternalID, &i.Symbol); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExternalID,
+			&i.Symbol,
+			&i.Currency,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

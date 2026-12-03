@@ -35,6 +35,8 @@ type Config struct {
 	CMCRefreshMinutes int
 	MassiveAPIKey     string
 	MassiveMode       string
+	// MarketstackAPIKey enables end-of-day prices of Indonesian (IDX) stocks.
+	MarketstackAPIKey string
 	// MassiveRatePerMinute is the client-side request budget for Massive.
 	MassiveRatePerMinute int
 
@@ -85,6 +87,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		CMCAPIKey:          str("CMC_API_KEY", ""),
 		MassiveAPIKey:      str("MASSIVE_API_KEY", ""),
 		MassiveMode:        strings.ToUpper(str("MASSIVE_MODE", "EOD")),
+		MarketstackAPIKey:  str("MARKETSTACK_API_KEY", ""),
 		FXProvider:         strings.ToLower(str("FX_PROVIDER", "frankfurter")),
 		FreeCurrencyAPIKey: str("FREECURRENCY_API_KEY", ""),
 	}

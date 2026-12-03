@@ -257,6 +257,28 @@ type PasswordResetToken struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+type RecurringPlan struct {
+	ID              uuid.UUID       `json:"id"`
+	SpaceID         uuid.UUID       `json:"space_id"`
+	Kind            string          `json:"kind"`
+	Name            string          `json:"name"`
+	Amount          decimal.Decimal `json:"amount"`
+	WalletID        uuid.UUID       `json:"wallet_id"`
+	CategoryID      uuid.NullUUID   `json:"category_id"`
+	Note            *string         `json:"note"`
+	Frequency       string          `json:"frequency"`
+	DayOfMonth      *int16          `json:"day_of_month"`
+	StartDate       time.Time       `json:"start_date"`
+	EndDate         *time.Time      `json:"end_date"`
+	LastHandledDate *time.Time      `json:"last_handled_date"`
+	NextDueDate     *time.Time      `json:"next_due_date"`
+	IsActive        bool            `json:"is_active"`
+	CreatedByID     uuid.UUID       `json:"created_by_id"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	DeletedAt       *time.Time      `json:"deleted_at"`
+}
+
 type RefreshToken struct {
 	ID           uuid.UUID     `json:"id"`
 	UserID       uuid.UUID     `json:"user_id"`

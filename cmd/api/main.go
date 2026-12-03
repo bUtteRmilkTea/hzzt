@@ -32,6 +32,7 @@ import (
 	"github.com/JonathanRainee/hzzt/internal/networth"
 	"github.com/JonathanRainee/hzzt/internal/platform/email"
 	"github.com/JonathanRainee/hzzt/internal/platform/events"
+	"github.com/JonathanRainee/hzzt/internal/recurring"
 	"github.com/JonathanRainee/hzzt/internal/server"
 	"github.com/JonathanRainee/hzzt/internal/spaces"
 	"github.com/JonathanRainee/hzzt/internal/transactions"
@@ -140,6 +141,7 @@ func run() error {
 	})
 	investmentsSvc := investments.NewService(pool, currencySvc, nil)
 	investmentsSvc.SetMarket(marketSvc)
+	recurringHandler := recurring.NewHandler(recurring.NewService(pool, transactionsSvc, nil), authSvc, spacesSvc)
 	goalsHandler := goals.NewHandler(goals.NewService(pool, currencySvc, nil), authSvc, spacesSvc)
 	manualAssetsSvc := manualassets.NewService(pool, currencySvc, transactionsSvc, nil)
 	manualAssetsHandler := manualassets.NewHandler(manualAssetsSvc, authSvc, spacesSvc)
@@ -170,7 +172,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           server.NewRouter(cfg, log, sqlc.New(pool), authHandler.Mount, usersHandler.Mount, spacesHandler.Mount, currencyHandler.Mount, categoriesHandler.Mount, walletsHandler.Mount, transactionsHandler.Mount, transfersHandler.Mount, investmentsHandler.Mount, investmentAccountsHandler.Mount, marketHandler.Mount, manualAssetsHandler.Mount, networthHandler.Mount, goalsHandler.Mount, dashboardHandler.Mount),
+		Handler:           server.NewRouter(cfg, log, sqlc.New(pool), authHandler.Mount, usersHandler.Mount, spacesHandler.Mount, currencyHandler.Mount, categoriesHandler.Mount, walletsHandler.Mount, transactionsHandler.Mount, transfersHandler.Mount, investmentsHandler.Mount, investmentAccountsHandler.Mount, marketHandler.Mount, manualAssetsHandler.Mount, networthHandler.Mount, goalsHandler.Mount, dashboardHandler.Mount, recurringHandler.Mount),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

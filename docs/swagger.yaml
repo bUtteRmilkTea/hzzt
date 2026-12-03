@@ -2280,6 +2280,201 @@ definitions:
         - OTHER
         type: string
     type: object
+  recurring.ConfirmResponse:
+    properties:
+      plan:
+        $ref: '#/definitions/recurring.PlanDTO'
+      transactionId:
+        type: string
+    type: object
+  recurring.ListResponse:
+    properties:
+      dueCount:
+        description: DueCount is how many active plans wait for a confirmation today
+          (the sidebar badge).
+        type: integer
+      items:
+        items:
+          $ref: '#/definitions/recurring.PlanDTO'
+        type: array
+    type: object
+  recurring.PlanDTO:
+    properties:
+      amount:
+        description: in the wallet's currency
+        example: "5000000"
+        type: string
+      categoryIcon:
+        type: string
+      categoryId:
+        type: string
+      categoryName:
+        type: string
+      createdAt:
+        type: string
+      dayOfMonth:
+        description: MONTHLY only
+        type: integer
+      endDate:
+        example: "2027-12-25"
+        type: string
+      frequency:
+        enum:
+        - WEEKLY
+        - MONTHLY
+        - YEARLY
+        type: string
+      id:
+        type: string
+      isActive:
+        type: boolean
+      isDue:
+        description: active and NextDueDate is today or earlier (the user's today)
+        type: boolean
+      kind:
+        enum:
+        - INCOME
+        - EXPENSE
+        type: string
+      name:
+        type: string
+      nextDueDate:
+        description: NextDueDate is the next occurrence waiting to be confirmed or
+          skipped; null once the plan has ended.
+        example: "2026-12-25"
+        type: string
+      note:
+        type: string
+      startDate:
+        example: "2026-12-25"
+        type: string
+      status:
+        description: Status is ACTIVE, PAUSED or ENDED.
+        enum:
+        - ACTIVE
+        - PAUSED
+        - ENDED
+        type: string
+      walletCurrency:
+        example: IDR
+        type: string
+      walletDeleted:
+        description: 'WalletDeleted: the wallet was deleted; edit the plan to pick
+          another before confirming.'
+        type: boolean
+      walletIcon:
+        type: string
+      walletId:
+        type: string
+      walletName:
+        type: string
+    type: object
+  recurring.confirmRequest:
+    properties:
+      amount:
+        description: Amount overrides the plan's amount for this occurrence only.
+        example: "5200000"
+        type: string
+    type: object
+  recurring.createRequest:
+    properties:
+      amount:
+        example: "5000000"
+        type: string
+      categoryId:
+        type: string
+      dayOfMonth:
+        description: DayOfMonth (MONTHLY only, 1 to 31) defaults to the start date's
+          day; a short month runs on its last day.
+        type: integer
+      endDate:
+        example: "2027-12-25"
+        type: string
+      frequency:
+        enum:
+        - WEEKLY
+        - MONTHLY
+        - YEARLY
+        type: string
+      isActive:
+        type: boolean
+      kind:
+        enum:
+        - INCOME
+        - EXPENSE
+        type: string
+      name:
+        maxLength: 200
+        type: string
+      note:
+        maxLength: 500
+        type: string
+      startDate:
+        description: 'StartDate defaults to the user''s today. Occurrences are counted
+          from today at the earliest: a plan never starts with a backlog.'
+        example: "2026-12-25"
+        type: string
+      walletId:
+        type: string
+    required:
+    - amount
+    - frequency
+    - kind
+    - name
+    - walletId
+    type: object
+  recurring.opt-int:
+    properties:
+      set:
+        type: boolean
+      value:
+        type: integer
+    type: object
+  recurring.opt-string:
+    properties:
+      set:
+        type: boolean
+      value:
+        type: string
+    type: object
+  recurring.updateRequest:
+    properties:
+      amount:
+        type: string
+      categoryId:
+        description: null clears it
+        type: string
+      dayOfMonth:
+        $ref: '#/definitions/recurring.opt-int'
+      endDate:
+        allOf:
+        - $ref: '#/definitions/recurring.opt-string'
+        description: null clears it
+      frequency:
+        enum:
+        - WEEKLY
+        - MONTHLY
+        - YEARLY
+        type: string
+      isActive:
+        type: boolean
+      kind:
+        enum:
+        - INCOME
+        - EXPENSE
+        type: string
+      name:
+        maxLength: 200
+        type: string
+      note:
+        allOf:
+        - $ref: '#/definitions/recurring.opt-string'
+        description: null clears it
+      startDate:
+        type: string
+      walletId:
+        type: string
+    type: object
   server.StatusResponse:
     properties:
       status:
@@ -6687,6 +6882,262 @@ paths:
       summary: Net-worth summary
       tags:
       - net-worth
+  /spaces/{spaceId}/recurring-plans:
+    get:
+      description: Plans waiting for a confirmation come first (by date), ended ones
+        last. `dueCount` is the number of active plans due today in the user's time
+        zone.
+      parameters:
+      - description: Space ID
+        in: path
+        name: spaceId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/recurring.ListResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: List recurring salary and expense plans
+      tags:
+      - recurring
+    post:
+      consumes:
+      - application/json
+      description: 'An INCOME plan (salary) is received into the chosen wallet, an
+        EXPENSE plan is paid from it. Nothing is posted automatically: when a plan
+        is due the user confirms it. `categoryId` must be a category of the same type.'
+      parameters:
+      - description: Space ID
+        in: path
+        name: spaceId
+        required: true
+        type: string
+      - description: Plan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/recurring.createRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/recurring.PlanDTO'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+        "404":
+          description: WALLET_NOT_FOUND, CATEGORY_NOT_FOUND
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+        "422":
+          description: CATEGORY_TYPE_MISMATCH
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Create a recurring plan
+      tags:
+      - recurring
+  /spaces/{spaceId}/recurring-plans/{id}:
+    delete:
+      description: Transactions the plan already posted stay.
+      parameters:
+      - description: Space ID
+        in: path
+        name: spaceId
+        required: true
+        type: string
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Delete a recurring plan
+      tags:
+      - recurring
+    get:
+      parameters:
+      - description: Space ID
+        in: path
+        name: spaceId
+        required: true
+        type: string
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/recurring.PlanDTO'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Get a recurring plan
+      tags:
+      - recurring
+    patch:
+      consumes:
+      - application/json
+      description: 'Send only the fields to change; `categoryId`, `note` and `endDate`
+        accept null to clear. Changing the schedule, or resuming a paused plan (`isActive:
+        true`), restarts counting from today, so the occurrences missed while paused
+        are not owed.'
+      parameters:
+      - description: Space ID
+        in: path
+        name: spaceId
+        required: true
+        type: string
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Fields to change
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/recurring.updateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/recurring.PlanDTO'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Update a recurring plan
+      tags:
+      - recurring
+  /spaces/{spaceId}/recurring-plans/{id}/confirm:
+    post:
+      consumes:
+      - application/json
+      description: 'Records the occurrence as a real INCOME or EXPENSE transaction
+        on the plan''s wallet (dated on its due day) and moves the plan to its next
+        date. Send `{}` to use the plan''s amount, or `{"amount": "..."}` to override
+        it for this occurrence only. Refused when the plan is paused (RECURRING_PLAN_PAUSED),
+        has ended (RECURRING_PLAN_ENDED) or is not due yet (RECURRING_NOT_DUE).'
+      parameters:
+      - description: Space ID
+        in: path
+        name: spaceId
+        required: true
+        type: string
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Optional amount override
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/recurring.confirmRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/recurring.ConfirmResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+        "404":
+          description: RECURRING_PLAN_NOT_FOUND, WALLET_NOT_FOUND
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Confirm a due occurrence
+      tags:
+      - recurring
+  /spaces/{spaceId}/recurring-plans/{id}/skip:
+    post:
+      description: Moves an active plan past its next occurrence without recording
+        anything (a month without rent, a missed salary).
+      parameters:
+      - description: Space ID
+        in: path
+        name: spaceId
+        required: true
+        type: string
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/recurring.PlanDTO'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+        "422":
+          description: RECURRING_PLAN_PAUSED, RECURRING_PLAN_ENDED
+          schema:
+            $ref: '#/definitions/httpx.ErrorEnvelope'
+      security:
+      - BearerAuth: []
+      summary: Skip the next occurrence
+      tags:
+      - recurring
   /spaces/{spaceId}/transactions:
     get:
       description: Newest first (occurredAt desc, id desc) with cursor pagination.

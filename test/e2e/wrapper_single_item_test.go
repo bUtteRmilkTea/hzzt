@@ -20,13 +20,16 @@ func TestSingleHoldingGroups(t *testing.T) {
 	e := newInvEnv(s)
 	e.setSpace(map[string]any{"baseCurrency": "USD"})
 
-	// one holding per category, each on its own wrapper, plus a single unassigned crypto
-	e.must(crypto("Bitcoin", "Binance", "1", "300"))
+	// one holding per category, each on its own account, plus a single unassigned crypto
+	binance := s.newAccount(e.u, e.sid, "Binance", "EXCHANGE")
+	robinhood := s.newAccount(e.u, e.sid, "Robinhood", "SECURITIES")
+	bibit := s.newAccount(e.u, e.sid, "Bibit", "FUNDS")
+	e.must(crypto("Bitcoin", binance.ID, "1", "300"))
 	e.must(map[string]any{"assetType": "CRYPTO", "name": "Loose", "symbol": "LOO", "quantity": "1", "manualPrice": "50", "avgBuyPrice": "50", "priceMode": "MANUAL"})
 	e.must(map[string]any{"assetType": "US_STOCK", "name": "Apple", "symbol": "AAPL", "quantity": "1", "manualPrice": "450", "avgBuyPrice": "400",
-		"details": map[string]any{"exchange": "NASDAQ", "platform": "Robinhood"}})
+		"accountId": robinhood.ID, "details": map[string]any{"exchange": "NASDAQ"}})
 	e.must(map[string]any{"assetType": "MUTUAL_FUND", "name": "Fund", "quantity": "1", "manualPrice": "70", "avgBuyPrice": "70",
-		"wrapper": "Bibit", "details": map[string]any{"fundType": "EQUITY"}})
+		"accountId": bibit.ID, "details": map[string]any{"fundType": "EQUITY"}})
 
 	t.Run("grouped: every wrapper is listed, with count 1 and its item", func(t *testing.T) {
 		g := s.grouped(e.u, e.sid, "")

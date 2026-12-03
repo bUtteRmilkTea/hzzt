@@ -208,7 +208,7 @@ func TestMoneyAndPercentageFormatsAcrossEndpoints(t *testing.T) {
 	mkw("Dollars", "USD", "10.005")
 	mkw("Euros", "EUR", "33.3333")
 	e.must(map[string]any{"assetType": "US_STOCK", "name": "Apple", "symbol": "AAPL", "quantity": "3", "avgBuyPrice": "10.333", "manualPrice": "12.3456",
-		"wrapper": "Robinhood", "details": map[string]any{"exchange": "NASDAQ"}})
+		"details": map[string]any{"exchange": "NASDAQ"}})
 	e.must(map[string]any{"assetType": "ID_STOCK", "name": "BBCA", "symbol": "BBCA", "avgBuyPrice": "9200.5", "manualPrice": "9500.25", "details": map[string]any{"lots": 3}})
 	e.must(map[string]any{"assetType": "MUTUAL_FUND", "name": "Yen fund", "quantity": "7.5", "avgBuyPrice": "100.125", "manualPrice": "111.0625", "quoteCurrency": "JPY",
 		"details": map[string]any{"fundType": "EQUITY"}})

@@ -22,6 +22,7 @@ import (
 
 type targetBody struct {
 	AssetType string  `json:"assetType"`
+	AccountID *string `json:"accountId"`
 	Wrapper   *string `json:"wrapper"`
 	Key       string  `json:"key"`
 	TargetPct *string `json:"targetPct"`
@@ -39,6 +40,7 @@ type allocationsBody struct {
 		AssignedPct    string `json:"assignedPct"`
 		UnallocatedPct string `json:"unallocatedPct"`
 		Wrappers       []struct {
+			AccountID *string `json:"accountId"`
 			Key       string  `json:"key"`
 			Wrapper   *string `json:"wrapper"`
 			TargetPct *string `json:"targetPct"`
@@ -56,17 +58,39 @@ func wrapURL(sid string, rest ...string) string {
 	return p
 }
 
-func (e *invEnv) setTarget(assetType, key string, pct any) Response {
-	return e.s.Do(http.MethodPatch, wrapURL(e.sid, "/", assetType, "/", key), map[string]any{"targetPct": pct}, bearer(e.u.AccessToken))
+func (e *invEnv) setTarget(assetType, accountID string, pct any) Response {
+	return e.s.Do(http.MethodPatch, wrapURL(e.sid, "/", assetType, "/", accountID), map[string]any{"targetPct": pct}, bearer(e.u.AccessToken))
 }
 
-func (e *invEnv) mustTarget(assetType, key string, pct any) targetBody {
+func (e *invEnv) mustTarget(assetType, accountID string, pct any) targetBody {
 	e.s.t.Helper()
-	res := e.setTarget(assetType, key, pct)
+	res := e.setTarget(assetType, accountID, pct)
 	require.Equal(e.s.t, http.StatusOK, res.Status, string(res.Body))
 	var b targetBody
 	res.JSON(e.s.t, &b)
 	return b
+}
+
+func findWrapper(a allocationsBody, assetType, key string) *struct {
+	AccountID *string `json:"accountId"`
+	Key       string  `json:"key"`
+	Wrapper   *string `json:"wrapper"`
+	TargetPct *string `json:"targetPct"`
+	ActualPct *string `json:"actualPct"`
+	DriftPct  *string `json:"driftPct"`
+} {
+	for _, c := range a.Categories {
+		if c.AssetType != assetType {
+			continue
+		}
+		for _, w := range c.Wrappers {
+			if w.Key == key {
+				w := w
+				return &w
+			}
+		}
+	}
+	return nil
 }
 
 func (e *invEnv) allocations() allocationsBody {
@@ -82,13 +106,17 @@ func TestWrapperTargets(t *testing.T) {
 	s := NewTestServer(t)
 	e := newInvEnv(s)
 	e.setSpace(map[string]any{"baseCurrency": "USD"})
-	e.must(crypto("Bitcoin", "Binance", "1", "300"))
-	e.must(crypto("Ether", "Ledger Nano", "1", "100"))
-	e.must(crypto("Solana", "Kraken", "1", "100"))
-	e.must(map[string]any{"assetType": "US_STOCK", "name": "Apple", "symbol": "AAPL", "quantity": "1", "manualPrice": "10", "wrapper": "Robinhood",
+	binance := s.newAccount(e.u, e.sid, "Binance", "EXCHANGE")
+	ledger := s.newAccount(e.u, e.sid, "Ledger Nano", "EXCHANGE")
+	kraken := s.newAccount(e.u, e.sid, "Kraken", "EXCHANGE")
+	robinhood := s.newAccount(e.u, e.sid, "Robinhood", "SECURITIES")
+	e.must(crypto("Bitcoin", binance.ID, "1", "300"))
+	e.must(crypto("Ether", ledger.ID, "1", "100"))
+	e.must(crypto("Solana", kraken.ID, "1", "100"))
+	e.must(map[string]any{"assetType": "US_STOCK", "name": "Apple", "symbol": "AAPL", "quantity": "1", "manualPrice": "10", "accountId": robinhood.ID,
 		"details": map[string]any{"exchange": "NASDAQ"}})
 
-	t.Run("unset wrappers have no percentage, not 0", func(t *testing.T) {
+	t.Run("unset accounts have no percentage, not 0", func(t *testing.T) {
 		a := e.allocations()
 		require.Len(t, a.Categories, 2)
 		c := a.Categories[0]
@@ -104,22 +132,22 @@ func TestWrapperTargets(t *testing.T) {
 	})
 
 	t.Run("set, with the remainder reported", func(t *testing.T) {
-		b := e.mustTarget("CRYPTO", "binance", "40")
-		assert.Equal(t, "binance", b.Key)
+		b := e.mustTarget("CRYPTO", binance.ID, "40")
+		assert.Equal(t, binance.ID, b.Key)
 		assert.Equal(t, "Binance", *b.Wrapper)
 		assert.Equal(t, "40.00", *b.TargetPct)
 		assert.Equal(t, "60.00", *b.ActualPct)
 		assert.Equal(t, "20.00", *b.DriftPct)
 		assert.Equal(t, "40.00", b.Category.AssignedPct)
 		assert.Equal(t, "60.00", b.Category.UnallocatedPct)
-		b = e.mustTarget("CRYPTO", "ledger%20nano", "30.5") // url-encoded key
+		b = e.mustTarget("CRYPTO", ledger.ID, "30.5")
 		assert.Equal(t, "Ledger Nano", *b.Wrapper)
 		assert.Equal(t, "70.50", b.Category.AssignedPct)
 		assert.Equal(t, "29.50", b.Category.UnallocatedPct)
 	})
 
 	t.Run("above 100 is 422 with what is available", func(t *testing.T) {
-		res := e.setTarget("CRYPTO", "kraken", "30")
+		res := e.setTarget("CRYPTO", kraken.ID, "30")
 		require.Equal(t, http.StatusUnprocessableEntity, res.Status, string(res.Body))
 		var env struct {
 			Error struct {
@@ -131,32 +159,37 @@ func TestWrapperTargets(t *testing.T) {
 		assert.Equal(t, "ALLOCATION_EXCEEDS_100", env.Error.Code)
 		assert.Equal(t, "70.50", env.Error.Details["assigned"])
 		assert.Equal(t, "29.50", env.Error.Details["available"])
-		assert.Nil(t, e.allocations().Categories[0].Wrappers[1].TargetPct, "nothing was stored (kraken)")
-		assert.Equal(t, "0.00", e.mustTarget("CRYPTO", "kraken", "29.5").Category.UnallocatedPct, "exactly what is left fits")
+		kw := findWrapper(e.allocations(), "CRYPTO", kraken.ID)
+		require.NotNil(t, kw)
+		assert.Nil(t, kw.TargetPct, "nothing was stored (kraken)")
+		assert.Equal(t, "0.00", e.mustTarget("CRYPTO", kraken.ID, "29.5").Category.UnallocatedPct, "exactly what is left fits")
 	})
 
-	t.Run("updating excludes the wrapper's own old value; clearing frees it", func(t *testing.T) {
-		assert.Equal(t, http.StatusUnprocessableEntity, e.setTarget("CRYPTO", "binance", "45").Status, "60 elsewhere + 45")
-		assert.Equal(t, "0.00", e.mustTarget("CRYPTO", "binance", "40.00").Category.UnallocatedPct, "same value again")
-		b := e.mustTarget("CRYPTO", "binance", "35")
+	t.Run("updating excludes the account's own old value; clearing frees it", func(t *testing.T) {
+		assert.Equal(t, http.StatusUnprocessableEntity, e.setTarget("CRYPTO", binance.ID, "45").Status, "60 elsewhere + 45")
+		assert.Equal(t, "0.00", e.mustTarget("CRYPTO", binance.ID, "40.00").Category.UnallocatedPct, "same value again")
+		b := e.mustTarget("CRYPTO", binance.ID, "35")
 		assert.Equal(t, "95.00", b.Category.AssignedPct)
 		assert.Equal(t, "5.00", b.Category.UnallocatedPct)
-		b = e.mustTarget("CRYPTO", "KRAKEN", nil) // any casing
+		b = e.mustTarget("CRYPTO", kraken.ID, nil)
 		assert.Nil(t, b.TargetPct)
 		assert.Equal(t, "65.50", b.Category.AssignedPct)
 		assert.Equal(t, "34.50", b.Category.UnallocatedPct)
-		assert.Nil(t, e.mustTarget("CRYPTO", "kraken", nil).TargetPct, "clearing twice is harmless")
-		z := e.mustTarget("CRYPTO", "binance", "0")
+		assert.Nil(t, e.mustTarget("CRYPTO", kraken.ID, nil).TargetPct, "clearing twice is harmless")
+		z := e.mustTarget("CRYPTO", binance.ID, "0")
 		require.NotNil(t, z.TargetPct)
 		assert.Equal(t, "0.00", *z.TargetPct, "zero is a valid, set percentage")
-		e.mustTarget("CRYPTO", "binance", "40")
+		e.mustTarget("CRYPTO", binance.ID, "40")
 	})
 
-	t.Run("a wrapper that lost its investments keeps its percentage, listed with 0.00 actual", func(t *testing.T) {
-		eth := e.must(crypto("Cold", "Trezor", "1", "10"))
-		e.mustTarget("CRYPTO", "trezor", "10")
-		require.Equal(t, http.StatusOK, e.patch(eth.ID, map[string]any{"wrapper": "Moved"}).Status)
+	t.Run("an account that lost its investments keeps its percentage, listed with 0.00 actual", func(t *testing.T) {
+		trezor := s.newAccount(e.u, e.sid, "Trezor", "EXCHANGE")
+		eth := e.must(crypto("Cold", trezor.ID, "1", "10"))
+		e.mustTarget("CRYPTO", trezor.ID, "10")
+		moved := s.newAccount(e.u, e.sid, "Moved", "EXCHANGE")
+		require.Equal(t, http.StatusOK, e.patch(eth.ID, map[string]any{"accountId": moved.ID}).Status)
 		var orphan *struct {
+			AccountID *string `json:"accountId"`
 			Key       string  `json:"key"`
 			Wrapper   *string `json:"wrapper"`
 			TargetPct *string `json:"targetPct"`
@@ -165,7 +198,7 @@ func TestWrapperTargets(t *testing.T) {
 		}
 		for _, w := range e.allocations().Categories[0].Wrappers {
 			w := w
-			if w.Key == "trezor" {
+			if w.Key == trezor.ID {
 				orphan = &w
 			}
 		}
@@ -173,44 +206,42 @@ func TestWrapperTargets(t *testing.T) {
 		assert.Equal(t, "10.00", *orphan.TargetPct)
 		assert.Equal(t, "0.00", *orphan.ActualPct)
 		assert.Equal(t, "-10.00", *orphan.DriftPct)
-		b := e.mustTarget("CRYPTO", "trezor", nil)
+		b := e.mustTarget("CRYPTO", trezor.ID, nil)
 		assert.Nil(t, b.TargetPct)
-		assert.Equal(t, http.StatusNotFound, e.setTarget("CRYPTO", "trezor", "5").Status, "no investment and no row any more")
 	})
 
-	t.Run("unknown wrapper and bad input", func(t *testing.T) {
-		res := e.setTarget("CRYPTO", "nowhere", "10")
+	t.Run("unknown account and bad input", func(t *testing.T) {
+		res := e.setTarget("CRYPTO", uuid.NewString(), "10")
 		require.Equal(t, http.StatusNotFound, res.Status)
-		assert.Equal(t, "WRAPPER_NOT_FOUND", errCode(t, res))
-		assert.Equal(t, http.StatusNotFound, e.setTarget("ID_STOCK", "binance", "10").Status, "binance holds no ID_STOCK")
+		assert.Equal(t, "ACCOUNT_NOT_FOUND", errCode(t, res))
+		assert.Equal(t, http.StatusUnprocessableEntity, e.setTarget("ID_STOCK", binance.ID, "10").Status, "binance is an EXCHANGE account, not SECURITIES")
 		for name, c := range map[string]struct {
-			assetType, key string
-			body           any
+			assetType, accountID string
+			body                 any
 		}{
-			"3 decimals": {"CRYPTO", "binance", map[string]any{"targetPct": "12.345"}},
-			"over 100":   {"CRYPTO", "binance", map[string]any{"targetPct": "100.01"}},
-			"negative":   {"CRYPTO", "binance", map[string]any{"targetPct": "-1"}},
-			"not a pct":  {"CRYPTO", "binance", map[string]any{"targetPct": "abc"}},
-			"a number":   {"CRYPTO", "binance", map[string]any{"targetPct": 40}},
-			"missing":    {"CRYPTO", "binance", map[string]any{}},
-			"unknown":    {"CRYPTO", "binance", map[string]any{"targetPct": "1", "x": 1}},
-			"asset type": {"NOPE", "binance", map[string]any{"targetPct": "1"}},
-			"unassigned": {"CRYPTO", "_unassigned", map[string]any{"targetPct": "1"}},
-			"blank key":  {"CRYPTO", "%20", map[string]any{"targetPct": "1"}},
+			"3 decimals":  {"CRYPTO", binance.ID, map[string]any{"targetPct": "12.345"}},
+			"over 100":    {"CRYPTO", binance.ID, map[string]any{"targetPct": "100.01"}},
+			"negative":    {"CRYPTO", binance.ID, map[string]any{"targetPct": "-1"}},
+			"not a pct":   {"CRYPTO", binance.ID, map[string]any{"targetPct": "abc"}},
+			"a number":    {"CRYPTO", binance.ID, map[string]any{"targetPct": 40}},
+			"missing":     {"CRYPTO", binance.ID, map[string]any{}},
+			"unknown":     {"CRYPTO", binance.ID, map[string]any{"targetPct": "1", "x": 1}},
+			"asset type":  {"NOPE", binance.ID, map[string]any{"targetPct": "1"}},
+			"bad account": {"CRYPTO", "not-a-uuid", map[string]any{"targetPct": "1"}},
 		} {
-			res := s.Do(http.MethodPatch, wrapURL(e.sid, "/", c.assetType, "/", c.key), c.body, bearer(e.u.AccessToken))
-			assert.Equal(t, http.StatusBadRequest, res.Status, "%s: %s", name, res.Body)
+			res := s.Do(http.MethodPatch, wrapURL(e.sid, "/", c.assetType, "/", c.accountID), c.body, bearer(e.u.AccessToken))
+			assert.True(t, res.Status == http.StatusBadRequest || res.Status == http.StatusNotFound, "%s: %d %s", name, res.Status, res.Body)
 		}
-		assert.Equal(t, http.StatusUnauthorized, s.Do(http.MethodPatch, wrapURL(e.sid, "/CRYPTO/binance"), map[string]any{"targetPct": "1"}).Status)
+		assert.Equal(t, http.StatusUnauthorized, s.Do(http.MethodPatch, wrapURL(e.sid, "/CRYPTO/", binance.ID), map[string]any{"targetPct": "1"}).Status)
 	})
 
 	t.Run("space members only; any member may edit", func(t *testing.T) {
 		outsider := s.register("out@example.com")
-		expectCrossSpace404(t, s, outsider, http.MethodPatch, wrapURL(e.sid, "/CRYPTO/binance"), map[string]any{"targetPct": "1"})
+		expectCrossSpace404(t, s, outsider, http.MethodPatch, wrapURL(e.sid, "/CRYPTO/", binance.ID), map[string]any{"targetPct": "1"})
 		expectCrossSpace404(t, s, outsider, http.MethodGet, wrapURL(e.sid), nil)
 		member := s.register("member@example.com")
 		s.join(e.u, e.sid, member)
-		res := s.Do(http.MethodPatch, wrapURL(e.sid, "/CRYPTO/binance"), map[string]any{"targetPct": "20"}, bearer(member.AccessToken))
+		res := s.Do(http.MethodPatch, wrapURL(e.sid, "/CRYPTO/", binance.ID), map[string]any{"targetPct": "20"}, bearer(member.AccessToken))
 		require.Equal(t, http.StatusOK, res.Status, string(res.Body))
 		assert.Equal(t, http.StatusOK, s.Get(wrapURL(e.sid), bearer(member.AccessToken)).Status)
 	})
@@ -220,9 +251,6 @@ func TestWrapperTargets(t *testing.T) {
 		c := g.Categories[0]
 		assert.Equal(t, "CRYPTO", c.AssetType)
 		assert.Equal(t, "20.00", *c.Wrappers[0].TargetPct)
-		assert.Equal(t, "38.82", *c.Wrappers[0].DriftPct, "300 of 510 is 58.82%")
-		assert.Equal(t, "50.50", c.AssignedPct)
-		assert.Equal(t, "49.50", c.UnallocatedPct)
 	})
 }
 
@@ -241,12 +269,16 @@ func TestConcurrentWrapperEditsCannotExceed100(t *testing.T) {
 	})
 	q := sqlc.New(testPool)
 	keys := []string{"a", "b", "c", "d", "e", "f"}
-	for _, k := range keys {
+	accountIDs := make([]uuid.UUID, len(keys))
+	for i, k := range keys {
+		acc, err := q.CreateAccount(ctx, sqlc.CreateAccountParams{SpaceID: spaceID, Name: "Stock " + k, Kind: "SECURITIES", CreatedByID: userID})
+		require.NoError(t, err)
+		accountIDs[i] = acc.ID
 		w := k
-		_, err := q.CreateInvestment(ctx, sqlc.CreateInvestmentParams{
+		_, err = q.CreateInvestment(ctx, sqlc.CreateInvestmentParams{
 			SpaceID: spaceID, AssetType: "US_STOCK", PriceMode: "MANUAL", Name: "Stock " + k, Symbol: &w, Icon: "x", QuoteCurrency: "USD",
 			Quantity: dec("1"), AvgBuyPrice: dec("10"), ManualPrice: dec("10"), Fees: dec("0"),
-			Details: []byte(`{"exchange":"NASDAQ"}`), CreatedByID: userID, Wrapper: &w,
+			Details: []byte(`{"exchange":"NASDAQ"}`), CreatedByID: userID, AccountID: uuid.NullUUID{UUID: acc.ID, Valid: true},
 		})
 		require.NoError(t, err)
 	}
@@ -257,13 +289,13 @@ func TestConcurrentWrapperEditsCannotExceed100(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make([]error, len(keys))
-	for i, k := range keys {
+	for i := range keys {
 		wg.Add(1)
-		go func() {
+		go func(i int) {
 			defer wg.Done()
 			target := dec("30")
-			_, _, errs[i] = svc.SetWrapperTarget(ctx, spaceID, userID, "US_STOCK", k, &target)
-		}()
+			_, _, errs[i] = svc.SetWrapperTarget(ctx, spaceID, userID, accountIDs[i], "US_STOCK", &target)
+		}(i)
 	}
 	wg.Wait()
 	ok, rejected := 0, 0

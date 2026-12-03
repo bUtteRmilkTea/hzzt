@@ -54,7 +54,7 @@ func (h *Handler) Mount(r chi.Router) {
 		r.Get(p, h.list)
 		r.Get(p+"/grouped", h.grouped)
 		r.Get(p+"/wrappers", h.wrappers)
-		r.Patch(p+"/wrappers/{assetType}/{wrapperKey}", h.setWrapperTarget)
+		r.Patch(p+"/wrappers/{assetType}/{accountId}", h.setWrapperTarget)
 		r.Post(p, h.create)
 		r.Get(p+"/{id}", h.get)
 		r.Patch(p+"/{id}", h.update)
@@ -104,8 +104,8 @@ type InvestmentDTO struct {
 	FxSource *string          `json:"fxSource" enums:"PROVIDER,MANUAL"`
 	FxAsOf   *time.Time       `json:"fxAsOf"`
 	Details  any              `json:"details" swaggertype:"object"`
-	// Wrapper is the exchange, broker or platform the position is held on; null when unknown.
-	Wrapper      *string    `json:"wrapper" example:"Binance"`
+	// AccountID groups the investment under a securities/exchange/funds account; null when ungrouped.
+	AccountID    *uuid.UUID `json:"accountId"`
 	InstrumentID *uuid.UUID `json:"instrumentId"`
 	IsShared     bool       `json:"isShared"`
 	// PctOfTotal is this investment's share of the portfolio's base-currency value (only in the list response; null without a base value).
@@ -164,7 +164,7 @@ func toDTO(it Item) InvestmentDTO {
 		ID: i.ID, AssetType: i.AssetType, PriceMode: i.PriceMode, Name: i.Name, Symbol: i.Symbol, Icon: i.Icon,
 		QuoteCurrency: strings.TrimSpace(i.QuoteCurrency), Quantity: i.Quantity, AvgBuyPrice: i.AvgBuyPrice,
 		ManualPrice: i.ManualPrice, Fees: i.Fees,
-		Details: it.Details, Wrapper: i.Wrapper, IsShared: i.IsShared, Valuation: it.Valuation, TotalValuation: it.TotalValuation,
+		Details: it.Details, IsShared: i.IsShared, Valuation: it.Valuation, TotalValuation: it.TotalValuation,
 		Ownership: it.Ownership, MyShareBps: it.MyShareBps, Participants: toParticipantDTOs(it.Participants),
 		RealizedPL: RealizedPLDTO{
 			Amount: money.NewAmount(it.Realized.Amount, i.QuoteCurrency), Currency: strings.TrimSpace(i.QuoteCurrency),
@@ -193,6 +193,10 @@ func toDTO(it Item) InvestmentDTO {
 	if i.InstrumentID.Valid {
 		id := i.InstrumentID.UUID
 		d.InstrumentID = &id
+	}
+	if i.AccountID.Valid {
+		id := i.AccountID.UUID
+		d.AccountID = &id
 	}
 	return d
 }

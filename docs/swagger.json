@@ -1064,6 +1064,177 @@
                 }
             }
         },
+        "/me/shared-investment-account-invitations": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Invitations addressed to my account or to my account's email (case-insensitive), including ones sent before I registered.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "My pending shared-account invitations",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/investmentaccounts.InvitationDTO"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/me/shared-investment-account-invitations/{participantId}/accept": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The account is attached to the given space (you must be a member of it, and it must not be the owner's space); every holding currently grouped under it (and any added later) counts your share.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Accept a shared-account invitation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Invitation (participant) ID",
+                        "name": "participantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Space to attach it to",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.acceptRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AcceptResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "SHARE_INVITATION_ANSWERED",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/shared-investment-account-invitations/{participantId}/decline": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Decline a shared-account invitation (the share stays allocated until the owner changes it)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Invitation (participant) ID",
+                        "name": "participantId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "SHARE_INVITATION_ANSWERED",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/shared-investment-accounts/{participantId}/leave": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "My share stays allocated but becomes a name-only participant; the owner finds the change in the audit trail.",
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Leave a shared account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "My participant ID",
+                        "name": "participantId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "SHARE_OWNER_CANNOT_LEAVE",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/me/shared-investment-invitations": {
             "get": {
                 "security": [
@@ -2786,6 +2957,515 @@
                 }
             }
         },
+        "/spaces/{spaceId}/investment-accounts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "List investment accounts with their combined valuation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.ListResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "kind is SECURITIES (holds ID_STOCK/US_STOCK), EXCHANGE (CRYPTO) or FUNDS (MUTUAL_FUND/GLOBAL_ETF). Names are unique per space (case-insensitive, 409 ACCOUNT_NAME_TAKEN).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "Create an investment account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Account",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.createRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "ACCOUNT_NAME_TAKEN",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/investment-accounts/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "Get an investment account with its combined valuation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only when it holds no investments (409 ACCOUNT_NOT_EMPTY — archive it instead, with PATCH {archived:true}).",
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "Delete an account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "ACCOUNT_NOT_EMPTY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "`archived: true` hides it from the active list without requiring it to be empty; `archived: false` brings it back.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "Rename, archive or unarchive an account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.updateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "ACCOUNT_NAME_TAKEN",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/investment-accounts/{id}/participants": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "List who an account is shared with (owner only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.ParticipantsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Full replacement. Include yourself (`isOwner: true`, or your own email) with a share above 0. Shares are percentages with up to 2 decimals and the shares of all participants must add up to exactly 100.00 (422 SHARE_TOTAL_INVALID); at most 10 people (422 PARTICIPANT_LIMIT). A participant with an `email` becomes INVITED, one with only a `displayName` is ACTIVE right away. Every holding currently grouped under the account (and any added later) inherits these shares. Only the owner may edit the participant list (403 OWNER_ONLY for other members of the space).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Share an account: replace the participant list (owner only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Participants",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.SetParticipantsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.SetParticipantsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "SHARE_TOTAL_INVALID / PARTICIPANT_LIMIT",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Answers 204. With `?return=account` it answers 200 with the account as it is now, so the client can update in place.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Stop sharing: 100% returns to the owner and everyone else is removed (owner only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "account: answer 200 with the account instead of 204",
+                        "name": "return",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                        }
+                    },
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/investment-accounts/{id}/share-changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Audit trail of an account's sharing arrangement, newest first (owner only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/investmentaccounts.ShareChangeDTO"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/spaces/{spaceId}/investments": {
             "get": {
                 "security": [
@@ -3016,14 +3696,14 @@
                 }
             }
         },
-        "/spaces/{spaceId}/investments/wrappers/{assetType}/{wrapperKey}": {
+        "/spaces/{spaceId}/investments/wrappers/{assetType}/{accountId}": {
             "patch": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edits one wrapper at a time. `wrapperKey` is the wrapper lower-cased and URL-encoded (any casing and extra whitespace is accepted; `_unassigned` is rejected). The percentages set in an asset type may add up to at most 100.00; the rest stays unallocated (422 ALLOCATION_EXCEEDS_100, with `details.assigned` by the other wrappers and `details.available`). `targetPct: null` clears the percentage. The wrapper must hold a live investment or already have a percentage (404 WRAPPER_NOT_FOUND). Any member of the space may edit; every write records who did it. The response carries the asset type's new assigned and unallocated percentage.",
+                "description": "Edits one account's target at a time. The percentages set in an asset type may add up to at most 100.00; the rest stays unallocated (422 ALLOCATION_EXCEEDS_100, with `details.assigned` by the other accounts and `details.available`). `targetPct: null` clears the percentage. The account must exist in this space and its kind must match the asset type (404 ACCOUNT_NOT_FOUND / 422 ACCOUNT_KIND_MISMATCH). Any member of the space may edit; every write records who did it. The response carries the asset type's new assigned and unallocated percentage.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3033,7 +3713,7 @@
                 "tags": [
                     "investments"
                 ],
-                "summary": "Set or clear the percentage of one wrapper",
+                "summary": "Set or clear the percentage of one account",
                 "parameters": [
                     {
                         "type": "string",
@@ -3051,8 +3731,8 @@
                     },
                     {
                         "type": "string",
-                        "description": "Wrapper, lower-cased and URL-encoded",
-                        "name": "wrapperKey",
+                        "description": "Investment account ID",
+                        "name": "accountId",
                         "in": "path",
                         "required": true
                     },
@@ -3080,13 +3760,13 @@
                         }
                     },
                     "404": {
-                        "description": "space or WRAPPER_NOT_FOUND",
+                        "description": "space or ACCOUNT_NOT_FOUND",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorEnvelope"
                         }
                     },
                     "422": {
-                        "description": "ALLOCATION_EXCEEDS_100",
+                        "description": "ALLOCATION_EXCEEDS_100 / ACCOUNT_KIND_MISMATCH",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorEnvelope"
                         }
@@ -7007,6 +7687,302 @@
                 }
             }
         },
+        "investmentaccounts.AcceptResponse": {
+            "type": "object",
+            "properties": {
+                "accountId": {
+                    "type": "string"
+                },
+                "spaceId": {
+                    "type": "string"
+                }
+            }
+        },
+        "investmentaccounts.AccountDTO": {
+            "type": "object",
+            "properties": {
+                "archivedAt": {
+                    "type": "string"
+                },
+                "cost": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string",
+                    "example": "USD"
+                },
+                "holdings": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "isShared": {
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "SECURITIES",
+                        "EXCHANGE",
+                        "FUNDS"
+                    ]
+                },
+                "myShareBps": {
+                    "type": "integer",
+                    "example": 10000
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ownership": {
+                    "description": "Ownership is OWNER for this space's own accounts and SHARED_IN for ones shared in.",
+                    "type": "string",
+                    "enum": [
+                        "OWNER",
+                        "SHARED_IN"
+                    ]
+                },
+                "unrealizedPl": {
+                    "type": "string"
+                },
+                "value": {
+                    "description": "Value, Cost and UnrealizedPL are the viewer's share (the whole account unless it is shared),\nin the space's base currency.",
+                    "type": "string"
+                }
+            }
+        },
+        "investmentaccounts.InvitationDTO": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "enum": [
+                                "SECURITIES",
+                                "EXCHANGE",
+                                "FUNDS"
+                            ]
+                        },
+                        "name": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "invitedAt": {
+                    "type": "string"
+                },
+                "ownerName": {
+                    "type": "string"
+                },
+                "participantId": {
+                    "type": "string"
+                },
+                "shareBps": {
+                    "type": "integer"
+                },
+                "sharePct": {
+                    "type": "string",
+                    "example": "30.00"
+                }
+            }
+        },
+        "investmentaccounts.ListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                    }
+                }
+            }
+        },
+        "investmentaccounts.ParticipantDTO": {
+            "type": "object",
+            "properties": {
+                "displayName": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "invitedAt": {
+                    "type": "string"
+                },
+                "isMe": {
+                    "type": "boolean"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "OWNER",
+                        "PARTICIPANT"
+                    ]
+                },
+                "shareBps": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "sharePct": {
+                    "type": "string",
+                    "example": "30.00"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "ACTIVE",
+                        "INVITED",
+                        "DECLINED",
+                        "REMOVED"
+                    ]
+                }
+            }
+        },
+        "investmentaccounts.ParticipantsResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/investmentaccounts.ParticipantDTO"
+                    }
+                }
+            }
+        },
+        "investmentaccounts.SetParticipantsRequest": {
+            "type": "object",
+            "required": [
+                "participants"
+            ],
+            "properties": {
+                "participants": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/investmentaccounts.participantRequest"
+                    }
+                }
+            }
+        },
+        "investmentaccounts.SetParticipantsResponse": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/investmentaccounts.ParticipantDTO"
+                    }
+                }
+            }
+        },
+        "investmentaccounts.ShareChangeDTO": {
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "object"
+                },
+                "before": {
+                    "type": "object"
+                },
+                "changedById": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "investmentaccounts.acceptRequest": {
+            "type": "object",
+            "required": [
+                "spaceId"
+            ],
+            "properties": {
+                "spaceId": {
+                    "type": "string"
+                }
+            }
+        },
+        "investmentaccounts.createRequest": {
+            "type": "object",
+            "required": [
+                "kind",
+                "name"
+            ],
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "SECURITIES",
+                        "EXCHANGE",
+                        "FUNDS"
+                    ]
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 60,
+                    "minLength": 1
+                }
+            }
+        },
+        "investmentaccounts.participantRequest": {
+            "type": "object",
+            "required": [
+                "displayName",
+                "sharePct"
+            ],
+            "properties": {
+                "displayName": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "email": {
+                    "type": "string",
+                    "maxLength": 254
+                },
+                "isOwner": {
+                    "type": "boolean"
+                },
+                "participantId": {
+                    "type": "string"
+                },
+                "sharePct": {
+                    "type": "string",
+                    "maxLength": 16,
+                    "example": "30.00"
+                }
+            }
+        },
+        "investmentaccounts.updateRequest": {
+            "type": "object",
+            "properties": {
+                "archived": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 60,
+                    "minLength": 1
+                }
+            }
+        },
         "investments.AcceptResponse": {
             "type": "object",
             "properties": {
@@ -7176,6 +8152,10 @@
         "investments.CreateRequestDoc": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID groups the investment under a securities/exchange/funds account (see\nPOST/GET /spaces/{spaceId}/investment-accounts); kind must match the asset type.",
+                    "type": "string"
+                },
                 "assetType": {
                     "type": "string",
                     "enum": [
@@ -7238,11 +8218,6 @@
                 },
                 "symbol": {
                     "type": "string"
-                },
-                "wrapper": {
-                    "description": "Wrapper is the exchange, broker or platform holding the position (1 to 60 characters). This is the only field for it. An old client may still send details.exchangeOrWallet, details.broker or details.platform: they are accepted for one release and mapped into the wrapper when it is omitted, but never stored or returned.",
-                    "type": "string",
-                    "example": "Binance"
                 }
             }
         },
@@ -7317,6 +8292,10 @@
         "investments.InvestmentDTO": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID groups the investment under a securities/exchange/funds account; null when ungrouped.",
+                    "type": "string"
+                },
                 "assetType": {
                     "type": "string",
                     "enum": [
@@ -7448,11 +8427,6 @@
                             "$ref": "#/definitions/investments.Valuation"
                         }
                     ]
-                },
-                "wrapper": {
-                    "description": "Wrapper is the exchange, broker or platform the position is held on; null when unknown.",
-                    "type": "string",
-                    "example": "Binance"
                 }
             }
         },
@@ -7579,6 +8553,10 @@
         "investments.PatchInput": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID moves the investment into (or out of, with null) a securities/exchange/funds\naccount; kind must match the asset type. 409 INVESTMENT_HAS_PARTICIPANTS if the investment\nis itself shared and the target account is shared.",
+                    "type": "string"
+                },
                 "assetType": {
                     "type": "string"
                 },
@@ -7631,10 +8609,6 @@
                     "maxLength": 8
                 },
                 "symbol": {
-                    "type": "string"
-                },
-                "wrapper": {
-                    "description": "Wrapper sets the exchange, broker or platform holding the position; null clears it.",
                     "type": "string"
                 }
             }
@@ -7719,6 +8693,10 @@
         "investments.SetTargetResponse": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID is null for the unassigned group.",
+                    "type": "string"
+                },
                 "actualPct": {
                     "description": "ActualPct is the wrapper's share of its asset type's value; null when the asset type is worth 0.",
                     "type": "string",
@@ -7756,7 +8734,7 @@
                     "example": "40.00"
                 },
                 "wrapper": {
-                    "description": "Wrapper is the display name; null for the unassigned group.",
+                    "description": "Wrapper is the account's display name; null for the unassigned group.",
                     "type": "string",
                     "example": "Binance"
                 }
@@ -8192,6 +9170,10 @@
         "investments.WrapperAllocationDTO": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID is null for the unassigned group.",
+                    "type": "string"
+                },
                 "actualPct": {
                     "description": "ActualPct is the wrapper's share of its asset type's value; null when the asset type is worth 0.",
                     "type": "string",
@@ -8226,7 +9208,7 @@
                     "example": "40.00"
                 },
                 "wrapper": {
-                    "description": "Wrapper is the display name; null for the unassigned group.",
+                    "description": "Wrapper is the account's display name; null for the unassigned group.",
                     "type": "string",
                     "example": "Binance"
                 }

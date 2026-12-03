@@ -3,13 +3,14 @@ package investments
 import (
 	"sort"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/JonathanRainee/hzzt/internal/currency"
 	"github.com/JonathanRainee/hzzt/internal/platform/allocation"
 )
 
-// UnassignedKey is the key of the group of investments without a wrapper.
+// UnassignedKey is the key of the group of investments without an account.
 const UnassignedKey = "_unassigned"
 
 // UnassignedLabel is the display label of that group.
@@ -37,9 +38,11 @@ func (t *Totals) finish() {
 	}
 }
 
-// WrapperGroup is the investments of one asset type held on one exchange, broker or platform.
+// WrapperGroup is the investments of one asset type held in one investment account.
 type WrapperGroup struct {
-	// Wrapper is the display name (the most recently written casing); nil for the unassigned group.
+	// AccountID is nil for the unassigned group.
+	AccountID *uuid.UUID
+	// Wrapper is the account's display name; nil for the unassigned group.
 	Wrapper *string
 	Key     string
 	Totals
@@ -66,12 +69,14 @@ type Grouped struct {
 	Warnings   []currency.Warning
 }
 
-// Group groups the items by asset type and then by wrapper (case and whitespace
-// insensitive; no wrapper falls under the unassigned group). Sums use the
-// viewer's base-currency figures only, so they equal Summarize over the same items;
-// items without a usable FX rate are listed but left out of every sum and reported
-// in Warnings. The percentages of the slices at each level add up to exactly 100.00.
-func Group(baseCurrency string, items []Item) Grouped {
+// Group groups the items by asset type and then by investment account (no account
+// falls under the unassigned group). accountNames looks up an account's display name
+// by id; a nil map (or a miss) just leaves the sub-group's label empty, which is fine
+// for callers that only read the asset-type-level Totals. Sums use the viewer's
+// base-currency figures only, so they equal Summarize over the same items; items
+// without a usable FX rate are listed but left out of every sum and reported in
+// Warnings. The percentages of the slices at each level add up to exactly 100.00.
+func Group(baseCurrency string, items []Item, accountNames map[uuid.UUID]string) Grouped {
 	vals := make([]Valuation, 0, len(items))
 	for _, it := range items {
 		vals = append(vals, it.Valuation)
@@ -84,45 +89,43 @@ func Group(baseCurrency string, items []Item) Grouped {
 		Warnings:   sum.Warnings,
 	}
 
-	type bucket struct {
-		g      WrapperGroup
-		latest int64 // unix nano of the item whose casing is shown
-	}
 	for _, meta := range Metas {
-		wrappers := map[string]*bucket{}
+		accounts := map[string]*WrapperGroup{}
 		cat := CategoryGroup{AssetType: meta.AssetType, Label: meta.Label, Wrappers: []WrapperGroup{}}
 		for _, it := range items {
 			if it.Investment.AssetType != meta.AssetType {
 				continue
 			}
-			key, label := UnassignedKey, (*string)(nil)
-			if w := it.Investment.Wrapper; w != nil && WrapperKey(*w) != "" {
-				key = WrapperKey(*w)
-				n := NormalizeWrapper(*w)
-				label = &n
-			}
-			b := wrappers[key]
-			if b == nil {
-				b = &bucket{g: WrapperGroup{Key: key}}
-				wrappers[key] = b
-			}
-			if label != nil {
-				if ts := it.Investment.UpdatedAt.UnixNano(); b.g.Wrapper == nil || ts >= b.latest {
-					b.g.Wrapper, b.latest = label, ts
+			key := UnassignedKey
+			var accountID *uuid.UUID
+			var label *string
+			if a := it.Investment.AccountID; a.Valid {
+				id := a.UUID
+				key, accountID = id.String(), &id
+				if n, ok := accountNames[id]; ok {
+					label = &n
 				}
 			}
-			b.g.Items = append(b.g.Items, it)
+			g := accounts[key]
+			if g == nil {
+				g = &WrapperGroup{Key: key, AccountID: accountID}
+				accounts[key] = g
+			}
+			if label != nil {
+				g.Wrapper = label
+			}
+			g.Items = append(g.Items, it)
 			if v := it.Valuation.Base; v != nil {
-				b.g.add(v)
+				g.add(v)
 				cat.add(v)
 			}
 		}
-		if len(wrappers) == 0 {
+		if len(accounts) == 0 {
 			continue
 		}
-		for _, b := range wrappers {
-			b.g.finish()
-			cat.Wrappers = append(cat.Wrappers, b.g)
+		for _, g := range accounts {
+			g.finish()
+			cat.Wrappers = append(cat.Wrappers, *g)
 		}
 		sort.SliceStable(cat.Wrappers, func(i, j int) bool {
 			a, b := cat.Wrappers[i], cat.Wrappers[j]

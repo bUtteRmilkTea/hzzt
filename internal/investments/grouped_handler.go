@@ -99,13 +99,18 @@ func (h *Handler) grouped(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	g := Group(res.Summary.Currency, res.Items)
+	names, err := h.svc.AccountNames(r.Context(), spaces.SpaceIDFromContext(r.Context()))
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	g := Group(res.Summary.Currency, res.Items, names)
 	rows, err := h.svc.q.ListWrapperAllocations(r.Context(), spaces.SpaceIDFromContext(r.Context()))
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toGroupedResponse(g, BuildAllocations(g, rows), withItems))
+	writeJSON(w, http.StatusOK, toGroupedResponse(g, BuildAllocations(g, rows, names), withItems))
 }
 
 func toGroupedResponse(g Grouped, al Allocations, withItems bool) GroupedResponse {

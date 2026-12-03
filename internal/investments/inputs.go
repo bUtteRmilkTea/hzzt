@@ -33,8 +33,8 @@ type Spec struct {
 	ManualCurrentValue *decimal.Decimal
 	ManualFxRate       *decimal.Decimal
 	PurchaseDate       *time.Time
-	// Wrapper is the exchange, broker or platform the position is held on (grouping key); nil when unknown.
-	Wrapper *string
+	// AccountID groups the investment under a securities/exchange/funds account (P18); nil for ungrouped.
+	AccountID *uuid.UUID
 	// Details is one of the *Details structs below.
 	Details any
 	// InstrumentID is the market instrument the client picked from search
@@ -165,7 +165,7 @@ func parseStoredDetails(assetType string, raw []byte) (any, error) {
 		}
 	}
 	out, _ := clearRemoved(deref(d)) // old rows may still hold removed keys: never carry them forward
-	return stripWrapperKeys(out), nil
+	return stripLegacyBrokerFields(out), nil
 }
 
 // --- shared fields ---------------------------------------------------------------
@@ -178,8 +178,9 @@ type base struct {
 	Symbol        *string `json:"symbol"`
 	Icon          *string `json:"icon"`
 	QuoteCurrency *string `json:"quoteCurrency"`
-	// Wrapper is the exchange, broker or platform holding the position (1 to 60 characters). This is the only field for it. An old client may still send details.exchangeOrWallet, details.broker or details.platform: they are accepted for one release and mapped into the wrapper when it is omitted, but never stored or returned.
-	Wrapper            *string          `json:"wrapper" example:"Binance"`
+	// AccountID groups the investment under a securities/exchange/funds account (see
+	// POST/GET /spaces/{spaceId}/investment-accounts); kind must match the asset type.
+	AccountID          *uuid.UUID       `json:"accountId" swaggertype:"string"`
 	AvgBuyPrice        *decimal.Decimal `json:"avgBuyPrice" swaggertype:"string" example:"9200"`
 	ManualPrice        *decimal.Decimal `json:"manualPrice" swaggertype:"string" example:"9500"`
 	Fees               *decimal.Decimal `json:"fees" swaggertype:"string"`
@@ -347,52 +348,6 @@ func cleanIcon(f map[string]any, icon *string, def string) string {
 	return i
 }
 
-// NormalizeWrapper trims a wrapper name and collapses inner whitespace runs to one space.
-func NormalizeWrapper(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-// WrapperKey is the grouping key of a wrapper: case and whitespace insensitive.
-func WrapperKey(s string) string { return strings.ToLower(NormalizeWrapper(s)) }
-
-// cleanWrapper validates an explicit wrapper; blank counts as not given.
-func cleanWrapper(f map[string]any, w *string) *string {
-	if w == nil {
-		return nil
-	}
-	v := NormalizeWrapper(*w)
-	if v == "" {
-		return nil
-	}
-	if utf8.RuneCountInString(v) > 60 {
-		f["wrapper"] = "must be at most 60 characters"
-	}
-	return &v
-}
-
-// DetailsWrapper derives the wrapper from the type-specific details: exchangeOrWallet
-// (CRYPTO), broker (ID_STOCK) or platform (US_STOCK, GLOBAL_ETF; their `exchange` is the
-// listing venue, not where the position is held). MUTUAL_FUND has none.
-func DetailsWrapper(details any) *string {
-	var raw *string
-	switch d := details.(type) {
-	case cryptoDetails:
-		raw = d.ExchangeOrWallet
-	case idStockDetails:
-		raw = d.Broker
-	case usStockDetails:
-		raw = d.Platform
-	case globalETFDetails:
-		raw = d.Platform
-	}
-	if raw == nil {
-		return nil
-	}
-	v := NormalizeWrapper(*raw)
-	if v == "" {
-		return nil
-	}
-	return &v
-}
-
 func quoteCurrency(f map[string]any, meta TypeMeta, given *string, baseCurrency string) string {
 	if meta.QuoteCurrency != nil { // fixed by the asset type
 		if given != nil && !strings.EqualFold(strings.TrimSpace(*given), *meta.QuoteCurrency) {
@@ -417,6 +372,14 @@ func dOrZero(d *decimal.Decimal) decimal.Decimal {
 	return *d
 }
 
+func fromNullUUID(n uuid.NullUUID) *uuid.UUID {
+	if !n.Valid {
+		return nil
+	}
+	id := n.UUID
+	return &id
+}
+
 // buildSpec validates a create input and produces its Spec.
 func buildSpec(assetType, name string, b *base, quantity *decimal.Decimal, details any, baseCurrency string) (Spec, error) {
 	meta, _ := MetaFor(assetType)
@@ -430,7 +393,7 @@ func buildSpec(assetType, name string, b *base, quantity *decimal.Decimal, detai
 		ManualCurrentValue: b.ManualCurrentValue, ManualFxRate: b.ManualFxRate,
 		PurchaseDate: parseDate(f, "purchaseDate", b.PurchaseDate),
 		Details:      details,
-		Wrapper:      cleanWrapper(f, b.Wrapper),
+		AccountID:    b.AccountID,
 	}
 	if b.PriceMode != nil {
 		if *b.PriceMode != PriceModeAuto && *b.PriceMode != PriceModeManual {
@@ -498,10 +461,7 @@ func finalize(s Spec, f map[string]any) (Spec, error) {
 			}
 		}
 	}
-	if s.Wrapper == nil {
-		s.Wrapper = DetailsWrapper(s.Details)
-	}
-	s.Details = stripWrapperKeys(s.Details) // the wrapper is the only place a broker or exchange is kept
+	s.Details = stripLegacyBrokerFields(s.Details) // superseded by accountId; never stored
 	meta, _ := MetaFor(s.AssetType)
 	if meta.SymbolRequired && s.Symbol == nil {
 		f["symbol"] = "is required for " + s.AssetType
@@ -533,6 +493,25 @@ func (n *nullDec) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	n.Value = &d
+	return nil
+}
+
+// nullable uuid that distinguishes "absent" from an explicit null.
+type nullUUID struct {
+	Set   bool
+	Value *uuid.UUID
+}
+
+func (n *nullUUID) UnmarshalJSON(b []byte) error {
+	n.Set = true
+	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		return nil
+	}
+	var id uuid.UUID
+	if err := json.Unmarshal(b, &id); err != nil {
+		return err
+	}
+	n.Value = &id
 	return nil
 }
 
@@ -572,8 +551,10 @@ type PatchInput struct {
 	// Deprecated: remove next release.
 	EstimatedAnnualChangePct json.RawMessage `json:"estimatedAnnualChangePct,omitempty" swaggerignore:"true"`
 	ManualFxRate             nullDec         `json:"manualFxRate" swaggertype:"string"`
-	// Wrapper sets the exchange, broker or platform holding the position; null clears it.
-	Wrapper nullStr `json:"wrapper" swaggertype:"string"`
+	// AccountID moves the investment into (or out of, with null) a securities/exchange/funds
+	// account; kind must match the asset type. 409 INVESTMENT_HAS_PARTICIPANTS if the investment
+	// is itself shared and the target account is shared.
+	AccountID nullUUID `json:"accountId" swaggertype:"string"`
 	// InstrumentID relinks an auto-priced investment to an instrument picked from search.
 	InstrumentID *uuid.UUID      `json:"instrumentId" swaggertype:"string"`
 	Details      json.RawMessage `json:"details" swaggertype:"object"`
@@ -589,7 +570,7 @@ func specFromRow(inv sqlc.Investment) (Spec, error) {
 		AssetType: inv.AssetType, PriceMode: inv.PriceMode, Name: inv.Name, Symbol: inv.Symbol, Icon: inv.Icon,
 		QuoteCurrency: strings.TrimSpace(inv.QuoteCurrency), Quantity: inv.Quantity, AvgBuyPrice: inv.AvgBuyPrice,
 		ManualPrice: inv.ManualPrice, Fees: inv.Fees, PurchaseDate: inv.PurchaseDate,
-		Details: d, Wrapper: inv.Wrapper,
+		Details: d, AccountID: fromNullUUID(inv.AccountID),
 	}
 	if inv.ManualCurrentValue.Valid {
 		v := inv.ManualCurrentValue.Decimal
@@ -680,14 +661,11 @@ func (p PatchInput) apply(inv sqlc.Investment, baseCurrency string) (Spec, error
 				return Spec{}, err
 			}
 		} else {
-			if w := DetailsWrapper(d); !p.Wrapper.Set && w != nil {
-				s.Wrapper = w // an old client sent the broker or exchange in details: it becomes the wrapper
-			}
 			s.Details = d
 		}
 	}
-	if p.Wrapper.Set {
-		s.Wrapper = cleanWrapper(f, p.Wrapper.Value)
+	if p.AccountID.Set {
+		s.AccountID = p.AccountID.Value
 	}
 	return finalize(s, f)
 }
@@ -726,9 +704,9 @@ func clearRemoved(d any) (any, bool) {
 	return d, false
 }
 
-// stripWrapperKeys clears exchangeOrWallet, broker and platform from details. They are still accepted on write for
-// one release (an old client) and mapped into the wrapper, but are never stored or returned.
-func stripWrapperKeys(d any) any {
+// stripLegacyBrokerFields clears exchangeOrWallet, broker and platform from details: a pre-P18
+// client may still send them, but accountId is now the only place a broker or exchange is kept.
+func stripLegacyBrokerFields(d any) any {
 	switch v := d.(type) {
 	case cryptoDetails:
 		v.ExchangeOrWallet = nil

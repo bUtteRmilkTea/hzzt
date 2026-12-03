@@ -18,8 +18,8 @@ type walletPrefsBody struct {
 }
 
 type walletWithPrefs struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
 	DisplayPrefs walletPrefsBody `json:"displayPrefs"`
 }
 

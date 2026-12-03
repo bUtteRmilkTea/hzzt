@@ -98,7 +98,7 @@ func (s *Service) AssetSummary(ctx context.Context, spaceID, viewer uuid.UUID) (
 		}
 	}
 
-	wallets, err := s.q.ListWallets(ctx, spaceID)
+	wallets, err := s.wallets.ListForDisplay(ctx, spaceID)
 	if err != nil {
 		return AssetSummary{}, err
 	}

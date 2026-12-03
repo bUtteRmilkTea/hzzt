@@ -112,15 +112,18 @@ func searchLimit(r *http.Request) (int, error) {
 	return n, nil
 }
 
+// kindID is the search-only kind value for Indonesian stocks (stored as KindStock under ProviderMarketstack).
+const kindID = "ID"
+
 // searchStocks godoc
 //
-//	@Summary		Search US stocks and ETFs by ticker or name
-//	@Description	Checks the local instrument list first and asks Massive too when there are fewer than 5 local hits (throttled; results are cached as instruments). If the provider is throttled or unavailable the local hits are returned. Send the chosen `instrumentId` when creating an AUTO US_STOCK (kind=STOCK) or GLOBAL_ETF (kind=ETF) investment. Limited to 20 requests per minute per user.
+//	@Summary		Search US stocks, ETFs and Indonesian stocks by ticker or name
+//	@Description	Checks the local instrument list first and asks Massive too when there are fewer than 5 local hits (throttled; results are cached as instruments). If the provider is throttled or unavailable the local hits are returned. Send the chosen `instrumentId` when creating an AUTO US_STOCK (kind=STOCK) or GLOBAL_ETF (kind=ETF) investment. Use kind=ID for Indonesian (IDX) tickers (ID_STOCK, priced in IDR): the query is looked up as an exact ticker such as BBCA. Limited to 20 requests per minute per user.
 //	@Tags			market
 //	@Security		BearerAuth
 //	@Produce		json
 //	@Param			q		query		string	true	"Search text"
-//	@Param			kind	query		string	false	"STOCK (default) or ETF"
+//	@Param			kind	query		string	false	"STOCK (default), ETF or ID (Indonesian stocks)"
 //	@Param			limit	query		int		false	"Max results (default 20, max 50)"
 //	@Success		200		{array}		InstrumentDTO
 //	@Failure		400		{object}	httpx.ErrorEnvelope
@@ -141,8 +144,8 @@ func (h *Handler) searchStocks(w http.ResponseWriter, r *http.Request) {
 	if kind == "" {
 		kind = KindStock
 	}
-	if kind != KindStock && kind != KindETF {
-		httpx.WriteError(w, r, apperror.Validation("Validation failed", map[string]any{"kind": "must be STOCK or ETF"}))
+	if kind != KindStock && kind != KindETF && kind != kindID {
+		httpx.WriteError(w, r, apperror.Validation("Validation failed", map[string]any{"kind": "must be STOCK, ETF or ID"}))
 		return
 	}
 	limit, err := searchLimit(r)
@@ -150,7 +153,12 @@ func (h *Handler) searchStocks(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	res, err := h.svc.SearchStocks(r.Context(), q, kind, limit)
+	var res []Instrument
+	if kind == kindID {
+		res, err = h.svc.SearchIDStocks(r.Context(), q, limit)
+	} else {
+		res, err = h.svc.SearchStocks(r.Context(), q, kind, limit)
+	}
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

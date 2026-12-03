@@ -27,6 +27,7 @@ import (
 	"github.com/JonathanRainee/hzzt/internal/marketdata"
 	"github.com/JonathanRainee/hzzt/internal/marketdata/coinmarketcap"
 	"github.com/JonathanRainee/hzzt/internal/marketdata/jobs"
+	"github.com/JonathanRainee/hzzt/internal/marketdata/marketstack"
 	"github.com/JonathanRainee/hzzt/internal/marketdata/massive"
 	"github.com/JonathanRainee/hzzt/internal/networth"
 	"github.com/JonathanRainee/hzzt/internal/platform/email"
@@ -130,8 +131,12 @@ func run() error {
 		}
 		stocks = client
 	}
+	var idStocks marketdata.IDStocks // nil interface when no key is configured
+	if cfg.MarketstackAPIKey != "" {
+		idStocks = marketstack.New("", cfg.MarketstackAPIKey)
+	}
 	marketSvc := marketdata.NewService(pool, marketdata.Options{
-		Crypto: crypto, Stocks: stocks, Strategy: strategy, Log: log, RefreshMinutes: cfg.CMCRefreshMinutes,
+		Crypto: crypto, Stocks: stocks, Strategy: strategy, IDStocks: idStocks, Log: log, RefreshMinutes: cfg.CMCRefreshMinutes,
 	})
 	investmentsSvc := investments.NewService(pool, currencySvc, nil)
 	investmentsSvc.SetMarket(marketSvc)

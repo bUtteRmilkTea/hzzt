@@ -623,14 +623,14 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Checks the local instrument list first and asks Massive too when there are fewer than 5 local hits (throttled; results are cached as instruments). If the provider is throttled or unavailable the local hits are returned. Send the chosen `instrumentId` when creating an AUTO US_STOCK (kind=STOCK) or GLOBAL_ETF (kind=ETF) investment. Limited to 20 requests per minute per user.",
+                "description": "Checks the local instrument list first and asks Massive too when there are fewer than 5 local hits (throttled; results are cached as instruments). If the provider is throttled or unavailable the local hits are returned. Send the chosen `instrumentId` when creating an AUTO US_STOCK (kind=STOCK) or GLOBAL_ETF (kind=ETF) investment. Use kind=ID for Indonesian (IDX) tickers (ID_STOCK, priced in IDR): the query is looked up as an exact ticker such as BBCA. Limited to 20 requests per minute per user.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "market"
                 ],
-                "summary": "Search US stocks and ETFs by ticker or name",
+                "summary": "Search US stocks, ETFs and Indonesian stocks by ticker or name",
                 "parameters": [
                     {
                         "type": "string",
@@ -641,7 +641,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "STOCK (default) or ETF",
+                        "description": "STOCK (default), ETF or ID (Indonesian stocks)",
                         "name": "kind",
                         "in": "query"
                     },

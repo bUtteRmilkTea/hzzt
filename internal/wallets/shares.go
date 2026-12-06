@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/JonathanRainee/hzzt/internal/platform/money"
 	"net/mail"
 	"strings"
 	"time"
@@ -70,6 +71,9 @@ type ParticipantView struct {
 	Status      string
 	IsMe        bool
 	InvitedAt   time.Time
+	// Amount is this person's part of the wallet balance, in the wallet's currency.
+	Amount   decimal.Decimal
+	Currency string
 }
 
 // MaskEmail hides most of an address: jane@example.com → j***@example.com.
@@ -178,20 +182,36 @@ func missOrOwnerOnly(ctx context.Context, q *sqlc.Queries, spaceID, userID, id u
 // Participants lists the participants of an owned wallet (owner only), with full emails.
 func (s *Service) Participants(ctx context.Context, spaceID, walletID uuid.UUID, user sqlc.User) ([]ParticipantView, error) {
 	w, err := s.q.GetWallet(ctx, sqlc.GetWalletParams{ID: walletID, SpaceID: spaceID})
+	full := true
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, missOrOwnerOnly(ctx, s.q, spaceID, user.ID, walletID)
+		// A member the wallet is shared with may see who else shares it (emails masked).
+		if _, verr := s.q.GetWalletForViewer(ctx, sqlc.GetWalletForViewerParams{ID: walletID, SpaceID: spaceID, UserID: uuid.NullUUID{UUID: user.ID, Valid: true}}); verr != nil {
+			if errors.Is(verr, pgx.ErrNoRows) {
+				return nil, errWalletNF
+			}
+			return nil, verr
+		}
+		w, err = s.q.GetWalletByID(ctx, walletID)
+		full = false
 	}
 	if err != nil {
 		return nil, err
 	}
-	if w.CreatedByID != user.ID {
+	if full && w.CreatedByID != user.ID {
 		return nil, ownerOnlyError()
 	}
 	rows, err := s.q.ListLiveWalletParticipants(ctx, walletID)
 	if err != nil {
 		return nil, err
 	}
-	return views(rows, user.ID, true), nil
+	out := views(rows, user.ID, full)
+	cur := strings.TrimSpace(w.Currency)
+	for i := range out {
+		f := decimal.NewFromInt(int64(out[i].ShareBps)).Div(decimal.NewFromInt(TotalBps))
+		out[i].Amount = money.RoundToMinor(w.Balance.Mul(f), cur)
+		out[i].Currency = cur
+	}
+	return out, nil
 }
 
 func views(rows []sqlc.WalletParticipant, viewer uuid.UUID, full bool) []ParticipantView {

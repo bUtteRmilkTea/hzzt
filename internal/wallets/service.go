@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/JonathanRainee/hzzt/internal/platform/money"
 	"slices"
 	"strings"
 	"time"
@@ -130,6 +131,27 @@ func (s *Service) List(ctx context.Context, spaceID uuid.UUID) (ListResult, erro
 	}
 	for i := range ws {
 		ws[i].Reserved = byWallet[ws[i].ID]
+	}
+	// A shared wallet shows (and counts) only the owner's own percentage in the list.
+	var sharedIDs []uuid.UUID
+	for _, w := range ws {
+		if w.IsShared {
+			sharedIDs = append(sharedIDs, w.ID)
+		}
+	}
+	if len(sharedIDs) > 0 {
+		parts, err := s.LiveParticipantsByWallet(ctx, sharedIDs)
+		if err != nil {
+			return ListResult{}, err
+		}
+		for i := range ws {
+			if ps, ok := parts[ws[i].ID]; ok {
+				f := decimal.NewFromInt(int64(ownerShareBps(ps))).Div(decimal.NewFromInt(TotalBps))
+				cur := strings.TrimSpace(ws[i].Currency)
+				ws[i].Balance = money.RoundToMinor(ws[i].Balance.Mul(f), cur)
+				ws[i].Reserved = money.RoundToMinor(ws[i].Reserved.Mul(f), cur)
+			}
+		}
 	}
 	cc, err := s.currency.BuildContext(ctx, spaceID)
 	if err != nil {

@@ -64,7 +64,8 @@ WHERE i.space_id = $1 AND i.deleted_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.investment_id = i.id);
 
 -- name: ListFixedAssetFlows :many
--- Fixed assets bought (first value row, from 0) and disposed of (deleted) in a window.
+-- Fixed assets bought (first value row, from 0; or a BUY transaction) and disposed of (deleted; or a SELL transaction, for the
+-- value that left) in a window.
 SELECT 'PURCHASE'::text AS flow, c.new_value AS value, a.currency, c.changed_at AS at
 FROM manual_asset_value_changes c
 JOIN manual_assets a ON a.id = c.asset_id
@@ -75,4 +76,11 @@ SELECT 'DISPOSAL'::text, a.current_value, a.currency, a.deleted_at
 FROM manual_assets a
 WHERE a.space_id = $1 AND a.kind = 'FIXED_ASSET' AND a.deleted_at IS NOT NULL
   AND a.deleted_at >= sqlc.arg('from_ts') AND a.deleted_at <= sqlc.arg('to_ts')
+UNION ALL
+SELECT CASE t.kind WHEN 'BUY' THEN 'PURCHASE' ELSE 'DISPOSAL' END::text, CASE t.kind WHEN 'BUY' THEN t.amount ELSE t.value_sold END,
+       a.currency, t.created_at
+FROM manual_asset_transactions t
+JOIN manual_assets a ON a.id = t.asset_id
+WHERE a.space_id = $1 AND a.kind = 'FIXED_ASSET' AND a.deleted_at IS NULL
+  AND t.created_at >= sqlc.arg('from_ts') AND t.created_at <= sqlc.arg('to_ts')
 ORDER BY 4;

@@ -626,14 +626,14 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Checks the local instrument list first and asks Massive too when there are fewer than 5 local hits (throttled; results are cached as instruments). If the provider is throttled or unavailable the local hits are returned. Send the chosen ` + "`" + `instrumentId` + "`" + ` when creating an AUTO US_STOCK (kind=STOCK) or GLOBAL_ETF (kind=ETF) investment. Limited to 20 requests per minute per user.",
+                "description": "Checks the local instrument list first and asks Massive too when there are fewer than 5 local hits (throttled; results are cached as instruments). If the provider is throttled or unavailable the local hits are returned. Send the chosen ` + "`" + `instrumentId` + "`" + ` when creating an AUTO US_STOCK (kind=STOCK) or GLOBAL_ETF (kind=ETF) investment. Use kind=ID for Indonesian (IDX) tickers (ID_STOCK, priced in IDR): the query is looked up as an exact ticker such as BBCA. Limited to 20 requests per minute per user.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "market"
                 ],
-                "summary": "Search US stocks and ETFs by ticker or name",
+                "summary": "Search US stocks, ETFs and Indonesian stocks by ticker or name",
                 "parameters": [
                     {
                         "type": "string",
@@ -644,7 +644,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "STOCK (default) or ETF",
+                        "description": "STOCK (default), ETF or ID (Indonesian stocks)",
                         "name": "kind",
                         "in": "query"
                     },
@@ -1060,6 +1060,177 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/shared-investment-account-invitations": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Invitations addressed to my account or to my account's email (case-insensitive), including ones sent before I registered.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "My pending shared-account invitations",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/investmentaccounts.InvitationDTO"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/me/shared-investment-account-invitations/{participantId}/accept": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The account is attached to the given space (you must be a member of it, and it must not be the owner's space); every holding currently grouped under it (and any added later) counts your share.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Accept a shared-account invitation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Invitation (participant) ID",
+                        "name": "participantId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Space to attach it to",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.acceptRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AcceptResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "SHARE_INVITATION_ANSWERED",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/shared-investment-account-invitations/{participantId}/decline": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Decline a shared-account invitation (the share stays allocated until the owner changes it)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Invitation (participant) ID",
+                        "name": "participantId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "SHARE_INVITATION_ANSWERED",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/shared-investment-accounts/{participantId}/leave": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "My share stays allocated but becomes a name-only participant; the owner finds the change in the audit trail.",
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Leave a shared account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "My participant ID",
+                        "name": "participantId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "SHARE_OWNER_CANNOT_LEAVE",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorEnvelope"
                         }
@@ -2789,6 +2960,515 @@ const docTemplate = `{
                 }
             }
         },
+        "/spaces/{spaceId}/investment-accounts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "List investment accounts with their combined valuation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.ListResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "kind is SECURITIES (holds ID_STOCK/US_STOCK), EXCHANGE (CRYPTO) or FUNDS (MUTUAL_FUND/GLOBAL_ETF). Names are unique per space (case-insensitive, 409 ACCOUNT_NAME_TAKEN).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "Create an investment account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Account",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.createRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "ACCOUNT_NAME_TAKEN",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/investment-accounts/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "Get an investment account with its combined valuation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only when it holds no investments (409 ACCOUNT_NOT_EMPTY — archive it instead, with PATCH {archived:true}).",
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "Delete an account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "ACCOUNT_NOT_EMPTY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "` + "`" + `archived: true` + "`" + ` hides it from the active list without requiring it to be empty; ` + "`" + `archived: false` + "`" + ` brings it back.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-accounts"
+                ],
+                "summary": "Rename, archive or unarchive an account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.updateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "ACCOUNT_NAME_TAKEN",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/investment-accounts/{id}/participants": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "List who an account is shared with (owner only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.ParticipantsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Full replacement. Include yourself (` + "`" + `isOwner: true` + "`" + `, or your own email) with a share above 0. Shares are percentages with up to 2 decimals and the shares of all participants must add up to exactly 100.00 (422 SHARE_TOTAL_INVALID); at most 10 people (422 PARTICIPANT_LIMIT). A participant with an ` + "`" + `email` + "`" + ` becomes INVITED, one with only a ` + "`" + `displayName` + "`" + ` is ACTIVE right away. Every holding currently grouped under the account (and any added later) inherits these shares. Only the owner may edit the participant list (403 OWNER_ONLY for other members of the space).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Share an account: replace the participant list (owner only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Participants",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.SetParticipantsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.SetParticipantsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "SHARE_TOTAL_INVALID / PARTICIPANT_LIMIT",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Answers 204. With ` + "`" + `?return=account` + "`" + ` it answers 200 with the account as it is now, so the client can update in place.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Stop sharing: 100% returns to the owner and everyone else is removed (owner only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "account: answer 200 with the account instead of 204",
+                        "name": "return",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                        }
+                    },
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/investment-accounts/{id}/share-changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "investment-account-sharing"
+                ],
+                "summary": "Audit trail of an account's sharing arrangement, newest first (owner only)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Account ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/investmentaccounts.ShareChangeDTO"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "OWNER_ONLY",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/spaces/{spaceId}/investments": {
             "get": {
                 "security": [
@@ -3019,14 +3699,14 @@ const docTemplate = `{
                 }
             }
         },
-        "/spaces/{spaceId}/investments/wrappers/{assetType}/{wrapperKey}": {
+        "/spaces/{spaceId}/investments/wrappers/{assetType}/{accountId}": {
             "patch": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edits one wrapper at a time. ` + "`" + `wrapperKey` + "`" + ` is the wrapper lower-cased and URL-encoded (any casing and extra whitespace is accepted; ` + "`" + `_unassigned` + "`" + ` is rejected). The percentages set in an asset type may add up to at most 100.00; the rest stays unallocated (422 ALLOCATION_EXCEEDS_100, with ` + "`" + `details.assigned` + "`" + ` by the other wrappers and ` + "`" + `details.available` + "`" + `). ` + "`" + `targetPct: null` + "`" + ` clears the percentage. The wrapper must hold a live investment or already have a percentage (404 WRAPPER_NOT_FOUND). Any member of the space may edit; every write records who did it. The response carries the asset type's new assigned and unallocated percentage.",
+                "description": "Edits one account's target at a time. The percentages set in an asset type may add up to at most 100.00; the rest stays unallocated (422 ALLOCATION_EXCEEDS_100, with ` + "`" + `details.assigned` + "`" + ` by the other accounts and ` + "`" + `details.available` + "`" + `). ` + "`" + `targetPct: null` + "`" + ` clears the percentage. The account must exist in this space and its kind must match the asset type (404 ACCOUNT_NOT_FOUND / 422 ACCOUNT_KIND_MISMATCH). Any member of the space may edit; every write records who did it. The response carries the asset type's new assigned and unallocated percentage.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3036,7 +3716,7 @@ const docTemplate = `{
                 "tags": [
                     "investments"
                 ],
-                "summary": "Set or clear the percentage of one wrapper",
+                "summary": "Set or clear the percentage of one account",
                 "parameters": [
                     {
                         "type": "string",
@@ -3054,8 +3734,8 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Wrapper, lower-cased and URL-encoded",
-                        "name": "wrapperKey",
+                        "description": "Investment account ID",
+                        "name": "accountId",
                         "in": "path",
                         "required": true
                     },
@@ -3083,13 +3763,13 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "space or WRAPPER_NOT_FOUND",
+                        "description": "space or ACCOUNT_NOT_FOUND",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorEnvelope"
                         }
                     },
                     "422": {
-                        "description": "ALLOCATION_EXCEEDS_100",
+                        "description": "ALLOCATION_EXCEEDS_100 / ACCOUNT_KIND_MISMATCH",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorEnvelope"
                         }
@@ -3705,7 +4385,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Mutual funds only (422 VALUATIONS_NOT_SUPPORTED otherwise) and the owner only (403 OWNER_ONLY). One valuation per ` + "`" + `asOf` + "`" + ` date: sending the same date again replaces it (200, the old value is logged), so a typo is fixed by sending it again. The newest valuation is copied into the investment (` + "`" + `manualPrice` + "`" + ` = nav, ` + "`" + `details.navDate` + "`" + ` = asOf) so every total keeps working; an older date only adds history. ` + "`" + `manualCurrentValue` + "`" + ` is never touched (if one is set it still wins). The quantity and cost basis of the position are snapshotted when it is typed, so a later BUY or SELL does not rewrite an earlier month. There is no reminder or job: the age of the NAV is ` + "`" + `valuation.navAgeDays` + "`" + ` on the investment.",
+                "description": "Send exactly one of ` + "`" + `nav` + "`" + ` (price per unit) or ` + "`" + `pnl` + "`" + ` (the total profit or loss of the position on that date, negative for a loss). With ` + "`" + `pnl` + "`" + ` the server computes ` + "`" + `value` + "`" + ` = costBasis + pnl and ` + "`" + `nav` + "`" + ` = value / quantity (8 places), stores both and remembers what was typed (` + "`" + `entryMode` + "`" + ` PNL, ` + "`" + `pnlInput` + "`" + `); it needs units (422 PNL_NEEDS_POSITION) and a loss no larger than the cost (422 PNL_EXCEEDS_COST). Mutual funds only (422 VALUATIONS_NOT_SUPPORTED otherwise) and the owner only (403 OWNER_ONLY). One valuation per ` + "`" + `asOf` + "`" + ` date: sending the same date again replaces it (200, the old value is logged), so a typo is fixed by sending it again. The newest valuation is copied into the investment (` + "`" + `manualPrice` + "`" + ` = nav, ` + "`" + `details.navDate` + "`" + ` = asOf) so every total keeps working; an older date only adds history. ` + "`" + `manualCurrentValue` + "`" + ` is never touched (if one is set it still wins). The quantity and cost basis of the position are snapshotted when it is typed, so a later BUY or SELL does not rewrite an earlier month. There is no reminder or job: the age of the NAV is ` + "`" + `valuation.navAgeDays` + "`" + ` on the investment.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3715,7 +4395,7 @@ const docTemplate = `{
                 "tags": [
                     "investments"
                 ],
-                "summary": "Record the NAV of a mutual fund on a date",
+                "summary": "Record the NAV, or the total PnL, of a mutual fund on a date",
                 "parameters": [
                     {
                         "type": "string",
@@ -4347,6 +5027,188 @@ const docTemplate = `{
                 }
             }
         },
+        "/spaces/{spaceId}/manual-assets/{id}/transactions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Newest first. Fixed assets only (422 ASSET_TRANSACTION_NOT_SUPPORTED). ` + "`" + `canDelete` + "`" + ` marks the one transaction that can be deleted now.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "manual-assets"
+                ],
+                "summary": "Purchases and sales of a fixed asset",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Asset ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/manualassets.TransactionListResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "ASSET_TRANSACTION_NOT_SUPPORTED",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "BUY: ` + "`" + `amount` + "`" + ` is what was paid; the asset's cost basis and ` + "`" + `currentValue` + "`" + ` both go up by it. SELL: ` + "`" + `amount` + "`" + ` is what was received and ` + "`" + `valueSold` + "`" + ` the part of the current value that leaves (the whole value for a full sale, at most ` + "`" + `currentValue` + "`" + `); the cost basis goes down in proportion, and ` + "`" + `realizedGain` + "`" + ` = amount − the cost that left. Both are written to the value history as a TRANSACTION entry. Purchases and sales count as money put in or taken out (not market change) in the net-worth history. Fixed assets only; ` + "`" + `occurredOn` + "`" + ` must not be in the future.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "manual-assets"
+                ],
+                "summary": "Record a purchase or a sale of a fixed asset (no wallet moves)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Asset ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Purchase or sale",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/manualassets.txRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/manualassets.TransactionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "ASSET_TRANSACTION_NOT_SUPPORTED, SELL_EXCEEDS_VALUE",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/manual-assets/{id}/transactions/{txId}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Value and cost basis go back as they were and the value-history entry is removed. Only the transaction behind the newest value change can be deleted (409 VALUE_CHANGED_SINCE otherwise); see ` + "`" + `canDelete` + "`" + `. Answers the asset.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "manual-assets"
+                ],
+                "summary": "Undo a purchase or sale of a fixed asset",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Asset ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Transaction ID",
+                        "name": "txId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/manualassets.AssetDTO"
+                        }
+                    },
+                    "404": {
+                        "description": "MANUAL_ASSET_NOT_FOUND, ASSET_TRANSACTION_NOT_FOUND",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "VALUE_CHANGED_SINCE",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/spaces/{spaceId}/manual-assets/{id}/value-changes/{changeId}": {
             "delete": {
                 "security": [
@@ -4559,6 +5421,58 @@ const docTemplate = `{
                 }
             }
         },
+        "/spaces/{spaceId}/net-worth/recap": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One row per calendar month (UTC), newest first: the month's last stored snapshot in the space's current base currency (snapshots in another currency are skipped), and for the current month the live value (` + "`" + `live: true` + "`" + `). Each row has the net worth, the change from the previous listed month (` + "`" + `changeAmount` + "`" + `, ` + "`" + `changePct` + "`" + `, null for the oldest month) and the components ` + "`" + `cash` + "`" + `, ` + "`" + `investments` + "`" + `, ` + "`" + `fixedAssets` + "`" + `, ` + "`" + `receivables` + "`" + `, ` + "`" + `liabilities` + "`" + `, ` + "`" + `assets` + "`" + `. Months without any snapshot are not listed; history only starts at the first daily snapshot of the space.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "net-worth"
+                ],
+                "summary": "Monthly net-worth recap",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "How many months, 1 to 60 (default 12)",
+                        "name": "months",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/networth.RecapDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
         "/spaces/{spaceId}/net-worth/summary": {
             "get": {
                 "security": [
@@ -4592,6 +5506,386 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/recurring-plans": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Plans waiting for a confirmation come first (by date), ended ones last. ` + "`" + `dueCount` + "`" + ` is the number of active plans due today in the user's time zone.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "List recurring salary and expense plans",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.ListResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "An INCOME plan (salary) is received into the chosen wallet, an EXPENSE plan is paid from it. Nothing is posted automatically: when a plan is due the user confirms it. ` + "`" + `categoryId` + "`" + ` must be a category of the same type.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Create a recurring plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Plan",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/recurring.createRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.PlanDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "WALLET_NOT_FOUND, CATEGORY_NOT_FOUND",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "CATEGORY_TYPE_MISMATCH",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/recurring-plans/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Get a recurring plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.PlanDTO"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Transactions the plan already posted stay.",
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Delete a recurring plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Send only the fields to change; ` + "`" + `categoryId` + "`" + `, ` + "`" + `note` + "`" + ` and ` + "`" + `endDate` + "`" + ` accept null to clear. Changing the schedule, or resuming a paused plan (` + "`" + `isActive: true` + "`" + `), restarts counting from today, so the occurrences missed while paused are not owed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Update a recurring plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/recurring.updateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.PlanDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/recurring-plans/{id}/confirm": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Records the occurrence as a real INCOME or EXPENSE transaction on the plan's wallet (dated on its due day) and moves the plan to its next date. Send ` + "`" + `{}` + "`" + ` to use the plan's amount, or ` + "`" + `{\"amount\": \"...\"}` + "`" + ` to override it for this occurrence only. Refused when the plan is paused (RECURRING_PLAN_PAUSED), has ended (RECURRING_PLAN_ENDED) or is not due yet (RECURRING_NOT_DUE).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Confirm a due occurrence",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Optional amount override",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/recurring.confirmRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.ConfirmResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "RECURRING_PLAN_NOT_FOUND, WALLET_NOT_FOUND",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/spaces/{spaceId}/recurring-plans/{id}/skip": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Moves an active plan past its next occurrence without recording anything (a month without rent, a missed salary).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recurring"
+                ],
+                "summary": "Skip the next occurrence",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Space ID",
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/recurring.PlanDTO"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "RECURRING_PLAN_PAUSED, RECURRING_PLAN_ENDED",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorEnvelope"
                         }
@@ -5770,7 +7064,7 @@ const docTemplate = `{
                 "tags": [
                     "wallet-sharing"
                 ],
-                "summary": "List who a wallet is shared with (owner only)",
+                "summary": "List who a wallet is shared with (owner, or a member with emails masked)",
                 "parameters": [
                     {
                         "type": "string",
@@ -7010,6 +8304,302 @@ const docTemplate = `{
                 }
             }
         },
+        "investmentaccounts.AcceptResponse": {
+            "type": "object",
+            "properties": {
+                "accountId": {
+                    "type": "string"
+                },
+                "spaceId": {
+                    "type": "string"
+                }
+            }
+        },
+        "investmentaccounts.AccountDTO": {
+            "type": "object",
+            "properties": {
+                "archivedAt": {
+                    "type": "string"
+                },
+                "cost": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string",
+                    "example": "USD"
+                },
+                "holdings": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "isShared": {
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "SECURITIES",
+                        "EXCHANGE",
+                        "FUNDS"
+                    ]
+                },
+                "myShareBps": {
+                    "type": "integer",
+                    "example": 10000
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ownership": {
+                    "description": "Ownership is OWNER for this space's own accounts and SHARED_IN for ones shared in.",
+                    "type": "string",
+                    "enum": [
+                        "OWNER",
+                        "SHARED_IN"
+                    ]
+                },
+                "unrealizedPl": {
+                    "type": "string"
+                },
+                "value": {
+                    "description": "Value, Cost and UnrealizedPL are the viewer's share (the whole account unless it is shared),\nin the space's base currency.",
+                    "type": "string"
+                }
+            }
+        },
+        "investmentaccounts.InvitationDTO": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "enum": [
+                                "SECURITIES",
+                                "EXCHANGE",
+                                "FUNDS"
+                            ]
+                        },
+                        "name": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "invitedAt": {
+                    "type": "string"
+                },
+                "ownerName": {
+                    "type": "string"
+                },
+                "participantId": {
+                    "type": "string"
+                },
+                "shareBps": {
+                    "type": "integer"
+                },
+                "sharePct": {
+                    "type": "string",
+                    "example": "30.00"
+                }
+            }
+        },
+        "investmentaccounts.ListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                    }
+                }
+            }
+        },
+        "investmentaccounts.ParticipantDTO": {
+            "type": "object",
+            "properties": {
+                "displayName": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "invitedAt": {
+                    "type": "string"
+                },
+                "isMe": {
+                    "type": "boolean"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "OWNER",
+                        "PARTICIPANT"
+                    ]
+                },
+                "shareBps": {
+                    "type": "integer",
+                    "example": 3000
+                },
+                "sharePct": {
+                    "type": "string",
+                    "example": "30.00"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "ACTIVE",
+                        "INVITED",
+                        "DECLINED",
+                        "REMOVED"
+                    ]
+                }
+            }
+        },
+        "investmentaccounts.ParticipantsResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/investmentaccounts.ParticipantDTO"
+                    }
+                }
+            }
+        },
+        "investmentaccounts.SetParticipantsRequest": {
+            "type": "object",
+            "required": [
+                "participants"
+            ],
+            "properties": {
+                "participants": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/investmentaccounts.participantRequest"
+                    }
+                }
+            }
+        },
+        "investmentaccounts.SetParticipantsResponse": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "$ref": "#/definitions/investmentaccounts.AccountDTO"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/investmentaccounts.ParticipantDTO"
+                    }
+                }
+            }
+        },
+        "investmentaccounts.ShareChangeDTO": {
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "object"
+                },
+                "before": {
+                    "type": "object"
+                },
+                "changedById": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "investmentaccounts.acceptRequest": {
+            "type": "object",
+            "required": [
+                "spaceId"
+            ],
+            "properties": {
+                "spaceId": {
+                    "type": "string"
+                }
+            }
+        },
+        "investmentaccounts.createRequest": {
+            "type": "object",
+            "required": [
+                "kind",
+                "name"
+            ],
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "SECURITIES",
+                        "EXCHANGE",
+                        "FUNDS"
+                    ]
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 60,
+                    "minLength": 1
+                }
+            }
+        },
+        "investmentaccounts.participantRequest": {
+            "type": "object",
+            "required": [
+                "displayName",
+                "sharePct"
+            ],
+            "properties": {
+                "displayName": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "email": {
+                    "type": "string",
+                    "maxLength": 254
+                },
+                "isOwner": {
+                    "type": "boolean"
+                },
+                "participantId": {
+                    "type": "string"
+                },
+                "sharePct": {
+                    "type": "string",
+                    "maxLength": 16,
+                    "example": "30.00"
+                }
+            }
+        },
+        "investmentaccounts.updateRequest": {
+            "type": "object",
+            "properties": {
+                "archived": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 60,
+                    "minLength": 1
+                }
+            }
+        },
         "investments.AcceptResponse": {
             "type": "object",
             "properties": {
@@ -7179,6 +8769,10 @@ const docTemplate = `{
         "investments.CreateRequestDoc": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID groups the investment under a securities/exchange/funds account (see\nPOST/GET /spaces/{spaceId}/investment-accounts); kind must match the asset type.",
+                    "type": "string"
+                },
                 "assetType": {
                     "type": "string",
                     "enum": [
@@ -7241,11 +8835,6 @@ const docTemplate = `{
                 },
                 "symbol": {
                     "type": "string"
-                },
-                "wrapper": {
-                    "description": "Wrapper is the exchange, broker or platform holding the position (1 to 60 characters). This is the only field for it. An old client may still send details.exchangeOrWallet, details.broker or details.platform: they are accepted for one release and mapped into the wrapper when it is omitted, but never stored or returned.",
-                    "type": "string",
-                    "example": "Binance"
                 }
             }
         },
@@ -7320,6 +8909,10 @@ const docTemplate = `{
         "investments.InvestmentDTO": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID groups the investment under a securities/exchange/funds account; null when ungrouped.",
+                    "type": "string"
+                },
                 "assetType": {
                     "type": "string",
                     "enum": [
@@ -7451,11 +9044,6 @@ const docTemplate = `{
                             "$ref": "#/definitions/investments.Valuation"
                         }
                     ]
-                },
-                "wrapper": {
-                    "description": "Wrapper is the exchange, broker or platform the position is held on; null when unknown.",
-                    "type": "string",
-                    "example": "Binance"
                 }
             }
         },
@@ -7582,6 +9170,10 @@ const docTemplate = `{
         "investments.PatchInput": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID moves the investment into (or out of, with null) a securities/exchange/funds\naccount; kind must match the asset type. 409 INVESTMENT_HAS_PARTICIPANTS if the investment\nis itself shared and the target account is shared.",
+                    "type": "string"
+                },
                 "assetType": {
                     "type": "string"
                 },
@@ -7634,10 +9226,6 @@ const docTemplate = `{
                     "maxLength": 8
                 },
                 "symbol": {
-                    "type": "string"
-                },
-                "wrapper": {
-                    "description": "Wrapper sets the exchange, broker or platform holding the position; null clears it.",
                     "type": "string"
                 }
             }
@@ -7722,6 +9310,10 @@ const docTemplate = `{
         "investments.SetTargetResponse": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID is null for the unassigned group.",
+                    "type": "string"
+                },
                 "actualPct": {
                     "description": "ActualPct is the wrapper's share of its asset type's value; null when the asset type is worth 0.",
                     "type": "string",
@@ -7759,7 +9351,7 @@ const docTemplate = `{
                     "example": "40.00"
                 },
                 "wrapper": {
-                    "description": "Wrapper is the display name; null for the unassigned group.",
+                    "description": "Wrapper is the account's display name; null for the unassigned group.",
                     "type": "string",
                     "example": "Binance"
                 }
@@ -8109,6 +9701,14 @@ const docTemplate = `{
                 "createdAt": {
                     "type": "string"
                 },
+                "entryMode": {
+                    "description": "EntryMode is what the user typed: NAV, or PNL (then pnlInput holds the typed total PnL and nav is derived).",
+                    "type": "string",
+                    "enum": [
+                        "NAV",
+                        "PNL"
+                    ]
+                },
                 "id": {
                     "type": "string"
                 },
@@ -8125,6 +9725,9 @@ const docTemplate = `{
                 },
                 "pnl": {
                     "description": "PnL is value − costBasis and PnLPct is PnL / costBasis × 100 (null when the cost is 0): profit since cost, not a yearly rate.",
+                    "type": "string"
+                },
+                "pnlInput": {
                     "type": "string"
                 },
                 "pnlPct": {
@@ -8173,8 +9776,7 @@ const docTemplate = `{
         "investments.ValuationRequest": {
             "type": "object",
             "required": [
-                "asOf",
-                "nav"
+                "asOf"
             ],
             "properties": {
                 "asOf": {
@@ -8183,18 +9785,27 @@ const docTemplate = `{
                     "example": "2026-10-31"
                 },
                 "nav": {
-                    "description": "NAV is the price per unit, as 1534.20 or 1,534.20.",
+                    "description": "NAV is the price per unit, as 1534.20 or 1,534.20. Send exactly one of nav or pnl.",
                     "type": "string",
                     "example": "1534.20"
                 },
                 "note": {
                     "type": "string"
+                },
+                "pnl": {
+                    "description": "PnL is the total profit (or loss, negative) of the position on asOf, as 250000 or -1,250,000.50. The server sets\nvalue = costBasis + pnl and nav = value / quantity. Send exactly one of nav or pnl.",
+                    "type": "string",
+                    "example": "250000"
                 }
             }
         },
         "investments.WrapperAllocationDTO": {
             "type": "object",
             "properties": {
+                "accountId": {
+                    "description": "AccountID is null for the unassigned group.",
+                    "type": "string"
+                },
                 "actualPct": {
                     "description": "ActualPct is the wrapper's share of its asset type's value; null when the asset type is worth 0.",
                     "type": "string",
@@ -8229,7 +9840,7 @@ const docTemplate = `{
                     "example": "40.00"
                 },
                 "wrapper": {
-                    "description": "Wrapper is the display name; null for the unassigned group.",
+                    "description": "Wrapper is the account's display name; null for the unassigned group.",
                     "type": "string",
                     "example": "Binance"
                 }
@@ -8340,6 +9951,10 @@ const docTemplate = `{
         "manualassets.AssetDTO": {
             "type": "object",
             "properties": {
+                "costBasis": {
+                    "description": "CostBasis, UnrealizedGain (currentValue − costBasis) and RealizedGain (the gain of the sales) are set for fixed assets only.",
+                    "type": "string"
+                },
                 "counterpartyName": {
                     "type": "string"
                 },
@@ -8386,6 +10001,12 @@ const docTemplate = `{
                 "note": {
                     "type": "string"
                 },
+                "realizedGain": {
+                    "type": "string"
+                },
+                "unrealizedGain": {
+                    "type": "string"
+                },
                 "updatedAt": {
                     "type": "string"
                 }
@@ -8419,11 +10040,84 @@ const docTemplate = `{
                 }
             }
         },
+        "manualassets.TransactionDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "paid (BUY) or received (SELL)",
+                    "type": "string"
+                },
+                "canDelete": {
+                    "description": "CanDelete is true for the transaction behind the asset's newest value change.",
+                    "type": "boolean"
+                },
+                "costRemoved": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "BUY",
+                        "SELL"
+                    ]
+                },
+                "note": {
+                    "type": "string"
+                },
+                "occurredOn": {
+                    "type": "string",
+                    "example": "2026-12-01"
+                },
+                "realizedGain": {
+                    "type": "string"
+                },
+                "valueSold": {
+                    "description": "ValueSold, CostRemoved and RealizedGain are set for a SELL only.",
+                    "type": "string"
+                }
+            }
+        },
+        "manualassets.TransactionListResponse": {
+            "type": "object",
+            "properties": {
+                "currency": {
+                    "type": "string",
+                    "example": "IDR"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/manualassets.TransactionDTO"
+                    }
+                }
+            }
+        },
+        "manualassets.TransactionResponse": {
+            "type": "object",
+            "properties": {
+                "asset": {
+                    "$ref": "#/definitions/manualassets.AssetDTO"
+                },
+                "transaction": {
+                    "$ref": "#/definitions/manualassets.TransactionDTO"
+                }
+            }
+        },
         "manualassets.ValueChangeDTO": {
             "type": "object",
             "properties": {
+                "assetTransactionId": {
+                    "description": "AssetTransactionID is the purchase or sale behind a TRANSACTION entry (null once it is deleted).",
+                    "type": "string"
+                },
                 "canRevert": {
-                    "description": "CanRevert is true for the newest value change (undo it with DELETE .../value-changes/{id}) and for a settlement entry whose settlement still exists (undo it with the settlement delete). The entry that created the asset can never be reverted.",
+                    "description": "CanRevert is true for the newest value change (undo it with DELETE .../value-changes/{id}) and for a settlement entry whose settlement still exists (undo it with the settlement delete). The entry that created the asset can never be reverted, and a TRANSACTION entry is undone by deleting its purchase or sale (DELETE .../transactions/{txId}).",
                     "type": "boolean"
                 },
                 "changedAt": {
@@ -8442,7 +10136,8 @@ const docTemplate = `{
                     "type": "string",
                     "enum": [
                         "MANUAL",
-                        "SETTLEMENT"
+                        "SETTLEMENT",
+                        "TRANSACTION"
                     ]
                 },
                 "transactionId": {
@@ -8518,6 +10213,40 @@ const docTemplate = `{
                 },
                 "walletId": {
                     "type": "string"
+                }
+            }
+        },
+        "manualassets.txRequest": {
+            "type": "object",
+            "required": [
+                "amount",
+                "kind",
+                "occurredOn"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "1500"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "BUY",
+                        "SELL"
+                    ]
+                },
+                "note": {
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "occurredOn": {
+                    "type": "string",
+                    "maxLength": 10,
+                    "example": "2026-12-01"
+                },
+                "valueSold": {
+                    "type": "string",
+                    "example": "1000"
                 }
             }
         },
@@ -8833,6 +10562,53 @@ const docTemplate = `{
                 }
             }
         },
+        "networth.MonthDTO": {
+            "type": "object",
+            "properties": {
+                "asOf": {
+                    "description": "AsOf is the date the month stands for: its last snapshot (or today, for the current month).",
+                    "type": "string",
+                    "example": "2026-10-31"
+                },
+                "assets": {
+                    "description": "Assets is everything owned (debt not subtracted).",
+                    "type": "string"
+                },
+                "cash": {
+                    "type": "string"
+                },
+                "changeAmount": {
+                    "description": "ChangeAmount and ChangePct compare with the previous month that has data; null for the first month\n(changePct is also null when the previous net worth is 0).",
+                    "type": "string"
+                },
+                "changePct": {
+                    "type": "string"
+                },
+                "fixedAssets": {
+                    "type": "string"
+                },
+                "investments": {
+                    "type": "string"
+                },
+                "liabilities": {
+                    "type": "string"
+                },
+                "live": {
+                    "description": "the current month, computed now",
+                    "type": "boolean"
+                },
+                "month": {
+                    "type": "string",
+                    "example": "2026-10"
+                },
+                "netWorth": {
+                    "type": "string"
+                },
+                "receivables": {
+                    "type": "string"
+                }
+            }
+        },
         "networth.PointDTO": {
             "type": "object",
             "properties": {
@@ -8867,6 +10643,26 @@ const docTemplate = `{
                 },
                 "receivables": {
                     "type": "string"
+                }
+            }
+        },
+        "networth.RecapDTO": {
+            "type": "object",
+            "properties": {
+                "currency": {
+                    "type": "string",
+                    "example": "USD"
+                },
+                "firstMonth": {
+                    "description": "FirstMonth is the oldest month listed (history only exists from the first daily snapshot); \"\" when empty.",
+                    "type": "string",
+                    "example": "2026-03"
+                },
+                "months": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/networth.MonthDTO"
+                    }
                 }
             }
         },
@@ -9001,6 +10797,280 @@ const docTemplate = `{
                         "CASH",
                         "OTHER"
                     ]
+                }
+            }
+        },
+        "recurring.ConfirmResponse": {
+            "type": "object",
+            "properties": {
+                "plan": {
+                    "$ref": "#/definitions/recurring.PlanDTO"
+                },
+                "transactionId": {
+                    "type": "string"
+                }
+            }
+        },
+        "recurring.ListResponse": {
+            "type": "object",
+            "properties": {
+                "dueCount": {
+                    "description": "DueCount is how many active plans wait for a confirmation today (the sidebar badge).",
+                    "type": "integer"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/recurring.PlanDTO"
+                    }
+                }
+            }
+        },
+        "recurring.PlanDTO": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "in the wallet's currency",
+                    "type": "string",
+                    "example": "5000000"
+                },
+                "categoryIcon": {
+                    "type": "string"
+                },
+                "categoryId": {
+                    "type": "string"
+                },
+                "categoryName": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "dayOfMonth": {
+                    "description": "MONTHLY only",
+                    "type": "integer"
+                },
+                "endDate": {
+                    "type": "string",
+                    "example": "2027-12-25"
+                },
+                "frequency": {
+                    "type": "string",
+                    "enum": [
+                        "WEEKLY",
+                        "MONTHLY",
+                        "YEARLY"
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "isActive": {
+                    "type": "boolean"
+                },
+                "isDue": {
+                    "description": "active and NextDueDate is today or earlier (the user's today)",
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "INCOME",
+                        "EXPENSE"
+                    ]
+                },
+                "name": {
+                    "type": "string"
+                },
+                "nextDueDate": {
+                    "description": "NextDueDate is the next occurrence waiting to be confirmed or skipped; null once the plan has ended.",
+                    "type": "string",
+                    "example": "2026-12-25"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "startDate": {
+                    "type": "string",
+                    "example": "2026-12-25"
+                },
+                "status": {
+                    "description": "Status is ACTIVE, PAUSED or ENDED.",
+                    "type": "string",
+                    "enum": [
+                        "ACTIVE",
+                        "PAUSED",
+                        "ENDED"
+                    ]
+                },
+                "walletCurrency": {
+                    "type": "string",
+                    "example": "IDR"
+                },
+                "walletDeleted": {
+                    "description": "WalletDeleted: the wallet was deleted; edit the plan to pick another before confirming.",
+                    "type": "boolean"
+                },
+                "walletIcon": {
+                    "type": "string"
+                },
+                "walletId": {
+                    "type": "string"
+                },
+                "walletName": {
+                    "type": "string"
+                }
+            }
+        },
+        "recurring.confirmRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "Amount overrides the plan's amount for this occurrence only.",
+                    "type": "string",
+                    "example": "5200000"
+                }
+            }
+        },
+        "recurring.createRequest": {
+            "type": "object",
+            "required": [
+                "amount",
+                "frequency",
+                "kind",
+                "name",
+                "walletId"
+            ],
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "5000000"
+                },
+                "categoryId": {
+                    "type": "string"
+                },
+                "dayOfMonth": {
+                    "description": "DayOfMonth (MONTHLY only, 1 to 31) defaults to the start date's day; a short month runs on its last day.",
+                    "type": "integer"
+                },
+                "endDate": {
+                    "type": "string",
+                    "example": "2027-12-25"
+                },
+                "frequency": {
+                    "type": "string",
+                    "enum": [
+                        "WEEKLY",
+                        "MONTHLY",
+                        "YEARLY"
+                    ]
+                },
+                "isActive": {
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "INCOME",
+                        "EXPENSE"
+                    ]
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "note": {
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "startDate": {
+                    "description": "StartDate defaults to the user's today. Occurrences are counted from today at the earliest: a plan never starts with a backlog.",
+                    "type": "string",
+                    "example": "2026-12-25"
+                },
+                "walletId": {
+                    "type": "string"
+                }
+            }
+        },
+        "recurring.opt-int": {
+            "type": "object",
+            "properties": {
+                "set": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "integer"
+                }
+            }
+        },
+        "recurring.opt-string": {
+            "type": "object",
+            "properties": {
+                "set": {
+                    "type": "boolean"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "recurring.updateRequest": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string"
+                },
+                "categoryId": {
+                    "description": "null clears it",
+                    "type": "string"
+                },
+                "dayOfMonth": {
+                    "$ref": "#/definitions/recurring.opt-int"
+                },
+                "endDate": {
+                    "description": "null clears it",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/recurring.opt-string"
+                        }
+                    ]
+                },
+                "frequency": {
+                    "type": "string",
+                    "enum": [
+                        "WEEKLY",
+                        "MONTHLY",
+                        "YEARLY"
+                    ]
+                },
+                "isActive": {
+                    "type": "boolean"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "INCOME",
+                        "EXPENSE"
+                    ]
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "note": {
+                    "description": "null clears it",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/recurring.opt-string"
+                        }
+                    ]
+                },
+                "startDate": {
+                    "type": "string"
+                },
+                "walletId": {
+                    "type": "string"
                 }
             }
         },
@@ -9805,6 +11875,10 @@ const docTemplate = `{
         "wallets.ParticipantDTO": {
             "type": "object",
             "properties": {
+                "amount": {
+                    "description": "Amount is this person's part of the wallet balance, in the wallet's currency.",
+                    "type": "string"
+                },
                 "displayName": {
                     "type": "string"
                 },

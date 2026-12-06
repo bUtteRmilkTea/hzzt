@@ -83,7 +83,42 @@ type Investment struct {
 	CreatedAt          time.Time           `json:"created_at"`
 	UpdatedAt          time.Time           `json:"updated_at"`
 	DeletedAt          *time.Time          `json:"deleted_at"`
-	Wrapper            *string             `json:"wrapper"`
+	AccountID          uuid.NullUUID       `json:"account_id"`
+}
+
+type InvestmentAccount struct {
+	ID          uuid.UUID  `json:"id"`
+	SpaceID     uuid.UUID  `json:"space_id"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	IsShared    bool       `json:"is_shared"`
+	ArchivedAt  *time.Time `json:"archived_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	CreatedByID uuid.UUID  `json:"created_by_id"`
+}
+
+type InvestmentAccountParticipant struct {
+	ID              uuid.UUID     `json:"id"`
+	AccountID       uuid.UUID     `json:"account_id"`
+	Role            string        `json:"role"`
+	UserID          uuid.NullUUID `json:"user_id"`
+	DisplayName     string        `json:"display_name"`
+	Email           *string       `json:"email"`
+	ShareBps        int32         `json:"share_bps"`
+	Status          string        `json:"status"`
+	AttachedSpaceID uuid.NullUUID `json:"attached_space_id"`
+	InvitedAt       time.Time     `json:"invited_at"`
+	RespondedAt     *time.Time    `json:"responded_at"`
+}
+
+type InvestmentAccountShareChange struct {
+	ID          uuid.UUID `json:"id"`
+	AccountID   uuid.UUID `json:"account_id"`
+	ChangedByID uuid.UUID `json:"changed_by_id"`
+	Before      []byte    `json:"before"`
+	After       []byte    `json:"after"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type InvestmentParticipant struct {
@@ -110,27 +145,28 @@ type InvestmentShareChange struct {
 }
 
 type InvestmentValuation struct {
-	ID           uuid.UUID       `json:"id"`
-	InvestmentID uuid.UUID       `json:"investment_id"`
-	AsOf         time.Time       `json:"as_of"`
-	Nav          decimal.Decimal `json:"nav"`
-	Quantity     decimal.Decimal `json:"quantity"`
-	CostBasis    decimal.Decimal `json:"cost_basis"`
-	Value        decimal.Decimal `json:"value"`
-	Note         *string         `json:"note"`
-	CreatedByID  uuid.UUID       `json:"created_by_id"`
-	CreatedAt    time.Time       `json:"created_at"`
+	ID           uuid.UUID           `json:"id"`
+	InvestmentID uuid.UUID           `json:"investment_id"`
+	AsOf         time.Time           `json:"as_of"`
+	Nav          decimal.Decimal     `json:"nav"`
+	Quantity     decimal.Decimal     `json:"quantity"`
+	CostBasis    decimal.Decimal     `json:"cost_basis"`
+	Value        decimal.Decimal     `json:"value"`
+	Note         *string             `json:"note"`
+	CreatedByID  uuid.UUID           `json:"created_by_id"`
+	CreatedAt    time.Time           `json:"created_at"`
+	EntryMode    string              `json:"entry_mode"`
+	PnlInput     decimal.NullDecimal `json:"pnl_input"`
 }
 
 type InvestmentWrapperAllocation struct {
 	ID          uuid.UUID `json:"id"`
 	SpaceID     uuid.UUID `json:"space_id"`
 	AssetType   string    `json:"asset_type"`
-	WrapperKey  string    `json:"wrapper_key"`
-	Label       string    `json:"label"`
 	PctBps      int32     `json:"pct_bps"`
 	UpdatedByID uuid.UUID `json:"updated_by_id"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	AccountID   uuid.UUID `json:"account_id"`
 }
 
 type JobRun struct {
@@ -158,16 +194,32 @@ type ManualAsset struct {
 	CreatedAt        time.Time       `json:"created_at"`
 	UpdatedAt        time.Time       `json:"updated_at"`
 	DeletedAt        *time.Time      `json:"deleted_at"`
+	CostBasis        decimal.Decimal `json:"cost_basis"`
+}
+
+type ManualAssetTransaction struct {
+	ID           uuid.UUID           `json:"id"`
+	AssetID      uuid.UUID           `json:"asset_id"`
+	Kind         string              `json:"kind"`
+	OccurredOn   time.Time           `json:"occurred_on"`
+	Amount       decimal.Decimal     `json:"amount"`
+	ValueSold    decimal.NullDecimal `json:"value_sold"`
+	CostRemoved  decimal.NullDecimal `json:"cost_removed"`
+	RealizedGain decimal.NullDecimal `json:"realized_gain"`
+	Note         *string             `json:"note"`
+	CreatedByID  uuid.UUID           `json:"created_by_id"`
+	CreatedAt    time.Time           `json:"created_at"`
 }
 
 type ManualAssetValueChange struct {
-	ID            uuid.UUID       `json:"id"`
-	AssetID       uuid.UUID       `json:"asset_id"`
-	PreviousValue decimal.Decimal `json:"previous_value"`
-	NewValue      decimal.Decimal `json:"new_value"`
-	Reason        string          `json:"reason"`
-	TransactionID uuid.NullUUID   `json:"transaction_id"`
-	ChangedAt     time.Time       `json:"changed_at"`
+	ID                 uuid.UUID       `json:"id"`
+	AssetID            uuid.UUID       `json:"asset_id"`
+	PreviousValue      decimal.Decimal `json:"previous_value"`
+	NewValue           decimal.Decimal `json:"new_value"`
+	Reason             string          `json:"reason"`
+	TransactionID      uuid.NullUUID   `json:"transaction_id"`
+	ChangedAt          time.Time       `json:"changed_at"`
+	AssetTransactionID uuid.NullUUID   `json:"asset_transaction_id"`
 }
 
 type ManualFxRate struct {
@@ -221,6 +273,28 @@ type PasswordResetToken struct {
 	ExpiresAt time.Time  `json:"expires_at"`
 	UsedAt    *time.Time `json:"used_at"`
 	CreatedAt time.Time  `json:"created_at"`
+}
+
+type RecurringPlan struct {
+	ID              uuid.UUID       `json:"id"`
+	SpaceID         uuid.UUID       `json:"space_id"`
+	Kind            string          `json:"kind"`
+	Name            string          `json:"name"`
+	Amount          decimal.Decimal `json:"amount"`
+	WalletID        uuid.UUID       `json:"wallet_id"`
+	CategoryID      uuid.NullUUID   `json:"category_id"`
+	Note            *string         `json:"note"`
+	Frequency       string          `json:"frequency"`
+	DayOfMonth      *int16          `json:"day_of_month"`
+	StartDate       time.Time       `json:"start_date"`
+	EndDate         *time.Time      `json:"end_date"`
+	LastHandledDate *time.Time      `json:"last_handled_date"`
+	NextDueDate     *time.Time      `json:"next_due_date"`
+	IsActive        bool            `json:"is_active"`
+	CreatedByID     uuid.UUID       `json:"created_by_id"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	DeletedAt       *time.Time      `json:"deleted_at"`
 }
 
 type RefreshToken struct {

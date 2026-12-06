@@ -24,23 +24,25 @@ func TestPctToBps(t *testing.T) {
 	assert.Equal(t, "0.05", bpsToPct(5).StringFixed(2))
 }
 
-func alloc(asset, key, label string, bps int32) sqlc.InvestmentWrapperAllocation {
-	return sqlc.InvestmentWrapperAllocation{ID: uuid.New(), AssetType: asset, WrapperKey: key, Label: label, PctBps: bps}
+func alloc(asset string, accountID uuid.UUID, bps int32) sqlc.InvestmentWrapperAllocation {
+	return sqlc.InvestmentWrapperAllocation{ID: uuid.New(), AssetType: asset, AccountID: accountID, PctBps: bps}
 }
 
 func TestBuildAllocations(t *testing.T) {
+	binance, ledger, robinhood, oldBroker, bibit := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	names := map[uuid.UUID]string{binance: "Binance", ledger: "Ledger", robinhood: "Robinhood", oldBroker: "Old Broker", bibit: "Bibit"}
 	items := []Item{
-		wrapped(TypeCrypto, "USD", "1", "300", strp("Binance"), now),
-		wrapped(TypeCrypto, "USD", "1", "100", strp("Ledger"), now),
+		wrapped(TypeCrypto, "USD", "1", "300", &binance, now),
+		wrapped(TypeCrypto, "USD", "1", "100", &ledger, now),
 		wrapped(TypeCrypto, "USD", "1", "100", nil, now),
-		wrapped(TypeUSStock, "USD", "1", "0", strp("Robinhood"), now),
+		wrapped(TypeUSStock, "USD", "1", "0", &robinhood, now),
 	}
 	rows := []sqlc.InvestmentWrapperAllocation{
-		alloc(TypeCrypto, "binance", "Binance", 6000),
-		alloc(TypeCrypto, "old broker", "Old Broker", 1000), // orphan: nothing is held there any more
-		alloc(TypeMutualFund, "bibit", "Bibit", 2500),       // orphan in an otherwise empty type
+		alloc(TypeCrypto, binance, 6000),
+		alloc(TypeCrypto, oldBroker, 1000), // orphan: nothing is held there any more
+		alloc(TypeMutualFund, bibit, 2500), // orphan in an otherwise empty type
 	}
-	al := BuildAllocations(Group("USD", items), rows)
+	al := BuildAllocations(Group("USD", items, names), rows, names)
 	require.Len(t, al.Categories, 3)
 
 	c := al.Categories[0]
@@ -49,16 +51,16 @@ func TestBuildAllocations(t *testing.T) {
 	assert.Equal(t, "30.00", c.UnallocatedPct.StringFixed(2))
 	require.Len(t, c.Wrappers, 4)
 	b := c.Wrappers[0]
-	assert.Equal(t, "binance", b.Key)
+	assert.Equal(t, binance.String(), b.Key)
 	assert.Equal(t, "60.00", b.TargetPct.StringFixed(2))
 	assert.Equal(t, "60.00", b.ActualPct.StringFixed(2))
 	assert.Equal(t, "0.00", b.DriftPct.StringFixed(2))
-	ledger := c.Wrappers[1]
-	assert.Nil(t, ledger.TargetPct, "unset, not 0")
-	assert.Nil(t, ledger.DriftPct)
+	ledgerW := c.Wrappers[1]
+	assert.Nil(t, ledgerW.TargetPct, "unset, not 0")
+	assert.Nil(t, ledgerW.DriftPct)
 	assert.Equal(t, UnassignedKey, c.Wrappers[2].Key)
 	orphan := c.Wrappers[3]
-	assert.Equal(t, "old broker", orphan.Key)
+	assert.Equal(t, oldBroker.String(), orphan.Key)
 	assert.Equal(t, "Old Broker", *orphan.Wrapper)
 	assert.Equal(t, "0.00", orphan.ActualPct.StringFixed(2))
 	assert.Equal(t, "-10.00", orphan.DriftPct.StringFixed(2))
@@ -73,9 +75,9 @@ func TestBuildAllocations(t *testing.T) {
 	assert.Nil(t, mf.Wrappers[0].ActualPct)
 	assert.Equal(t, "75.00", mf.UnallocatedPct.StringFixed(2))
 
-	cat, w, ok := al.find(TypeCrypto, "ledger")
+	cat, w, ok := al.find(TypeCrypto, ledger.String())
 	assert.True(t, ok)
-	assert.Equal(t, "ledger", w.Key)
+	assert.Equal(t, ledger.String(), w.Key)
 	assert.Equal(t, TypeCrypto, cat.AssetType)
 	assert.Equal(t, "100.00", al.category(TypeGlobalETF).UnallocatedPct.StringFixed(2))
 }

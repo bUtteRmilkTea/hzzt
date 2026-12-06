@@ -303,11 +303,11 @@ func TestStockInvestmentsLinkAndGetTheLastClose(t *testing.T) {
 		assert.Equal(t, "INSTRUMENT_NOT_FOUND", errCode(t, res))
 	})
 
-	t.Run("MANUAL stocks need no instrument; ID_STOCK still has no AUTO", func(t *testing.T) {
+	t.Run("MANUAL stocks need no instrument; a mutual fund has no AUTO", func(t *testing.T) {
 		m := e.must(clone(aapl, "name", "Manual AAPL"))
 		assert.Nil(t, m.InstrumentID)
 		assert.Equal(t, "MANUAL", m.Valuation.PriceSource)
-		res := e.post(clone(bbca, "priceMode", "AUTO"))
+		res := e.post(map[string]any{"assetType": "MUTUAL_FUND", "name": "Fund", "quantity": "1", "manualPrice": "1000", "priceMode": "AUTO", "details": map[string]any{"fundType": "EQUITY"}})
 		require.Equal(t, http.StatusUnprocessableEntity, res.Status)
 		assert.Equal(t, "AUTO_PRICE_NOT_SUPPORTED", errCode(t, res))
 

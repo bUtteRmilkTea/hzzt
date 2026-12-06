@@ -51,4 +51,3 @@ func defaultRates(c *testClock) currency.RateSet {
 }
 
 var errProvider = errors.New("provider down")
-

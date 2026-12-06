@@ -14,11 +14,11 @@ import (
 )
 
 const createManualAsset = `-- name: CreateManualAsset :one
-INSERT INTO manual_assets (space_id, kind, name, icon, currency, current_value, counterparty_name, due_date,
+INSERT INTO manual_assets (space_id, kind, name, icon, currency, current_value, cost_basis, counterparty_name, due_date,
                            note, created_by_id)
-VALUES ($1, $2, $3, $4, $5, $6, $8, $9,
+VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $2::text = 'FIXED_ASSET' THEN $6::numeric ELSE 0 END, $8, $9,
         $10, $7)
-RETURNING id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at
+RETURNING id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at, cost_basis
 `
 
 type CreateManualAssetParams struct {
@@ -34,6 +34,7 @@ type CreateManualAssetParams struct {
 	Note             *string         `json:"note"`
 }
 
+// a fixed asset starts at a gain of 0: it cost what it is worth when it is added
 func (q *Queries) CreateManualAsset(ctx context.Context, arg CreateManualAssetParams) (ManualAsset, error) {
 	row := q.db.QueryRow(ctx, createManualAsset,
 		arg.SpaceID,
@@ -63,8 +64,23 @@ func (q *Queries) CreateManualAsset(ctx context.Context, arg CreateManualAssetPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.CostBasis,
 	)
 	return i, err
+}
+
+const deleteAssetTransaction = `-- name: DeleteAssetTransaction :exec
+DELETE FROM manual_asset_transactions WHERE id = $1 AND asset_id = $2
+`
+
+type DeleteAssetTransactionParams struct {
+	ID      uuid.UUID `json:"id"`
+	AssetID uuid.UUID `json:"asset_id"`
+}
+
+func (q *Queries) DeleteAssetTransaction(ctx context.Context, arg DeleteAssetTransactionParams) error {
+	_, err := q.db.Exec(ctx, deleteAssetTransaction, arg.ID, arg.AssetID)
+	return err
 }
 
 const deleteValueChange = `-- name: DeleteValueChange :exec
@@ -81,8 +97,50 @@ func (q *Queries) DeleteValueChange(ctx context.Context, arg DeleteValueChangePa
 	return err
 }
 
+const deleteValueChangeOfAssetTransaction = `-- name: DeleteValueChangeOfAssetTransaction :exec
+DELETE FROM manual_asset_value_changes WHERE asset_transaction_id = $1 AND asset_id = $2
+`
+
+type DeleteValueChangeOfAssetTransactionParams struct {
+	AssetTransactionID uuid.NullUUID `json:"asset_transaction_id"`
+	AssetID            uuid.UUID     `json:"asset_id"`
+}
+
+func (q *Queries) DeleteValueChangeOfAssetTransaction(ctx context.Context, arg DeleteValueChangeOfAssetTransactionParams) error {
+	_, err := q.db.Exec(ctx, deleteValueChangeOfAssetTransaction, arg.AssetTransactionID, arg.AssetID)
+	return err
+}
+
+const getAssetTransaction = `-- name: GetAssetTransaction :one
+SELECT id, asset_id, kind, occurred_on, amount, value_sold, cost_removed, realized_gain, note, created_by_id, created_at FROM manual_asset_transactions WHERE id = $1 AND asset_id = $2
+`
+
+type GetAssetTransactionParams struct {
+	ID      uuid.UUID `json:"id"`
+	AssetID uuid.UUID `json:"asset_id"`
+}
+
+func (q *Queries) GetAssetTransaction(ctx context.Context, arg GetAssetTransactionParams) (ManualAssetTransaction, error) {
+	row := q.db.QueryRow(ctx, getAssetTransaction, arg.ID, arg.AssetID)
+	var i ManualAssetTransaction
+	err := row.Scan(
+		&i.ID,
+		&i.AssetID,
+		&i.Kind,
+		&i.OccurredOn,
+		&i.Amount,
+		&i.ValueSold,
+		&i.CostRemoved,
+		&i.RealizedGain,
+		&i.Note,
+		&i.CreatedByID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getManualAsset = `-- name: GetManualAsset :one
-SELECT id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at FROM manual_assets WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
+SELECT id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at, cost_basis FROM manual_assets WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
 `
 
 type GetManualAssetParams struct {
@@ -108,12 +166,13 @@ func (q *Queries) GetManualAsset(ctx context.Context, arg GetManualAssetParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.CostBasis,
 	)
 	return i, err
 }
 
 const getManualAssetAnyForUpdate = `-- name: GetManualAssetAnyForUpdate :one
-SELECT id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at FROM manual_assets WHERE id = $1 AND space_id = $2 FOR UPDATE
+SELECT id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at, cost_basis FROM manual_assets WHERE id = $1 AND space_id = $2 FOR UPDATE
 `
 
 type GetManualAssetAnyForUpdateParams struct {
@@ -140,12 +199,13 @@ func (q *Queries) GetManualAssetAnyForUpdate(ctx context.Context, arg GetManualA
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.CostBasis,
 	)
 	return i, err
 }
 
 const getManualAssetForUpdate = `-- name: GetManualAssetForUpdate :one
-SELECT id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at FROM manual_assets WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL FOR UPDATE
+SELECT id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at, cost_basis FROM manual_assets WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL FOR UPDATE
 `
 
 type GetManualAssetForUpdateParams struct {
@@ -171,12 +231,13 @@ func (q *Queries) GetManualAssetForUpdate(ctx context.Context, arg GetManualAsse
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.CostBasis,
 	)
 	return i, err
 }
 
 const getValueChange = `-- name: GetValueChange :one
-SELECT id, asset_id, previous_value, new_value, reason, transaction_id, changed_at FROM manual_asset_value_changes WHERE id = $1 AND asset_id = $2
+SELECT id, asset_id, previous_value, new_value, reason, transaction_id, changed_at, asset_transaction_id FROM manual_asset_value_changes WHERE id = $1 AND asset_id = $2
 `
 
 type GetValueChangeParams struct {
@@ -195,21 +256,70 @@ func (q *Queries) GetValueChange(ctx context.Context, arg GetValueChangeParams) 
 		&i.Reason,
 		&i.TransactionID,
 		&i.ChangedAt,
+		&i.AssetTransactionID,
+	)
+	return i, err
+}
+
+const insertAssetTransaction = `-- name: InsertAssetTransaction :one
+INSERT INTO manual_asset_transactions (asset_id, kind, occurred_on, amount, value_sold, cost_removed, realized_gain, note, created_by_id)
+VALUES ($1, $2, $3, $4, $6, $7, $8, $9, $5)
+RETURNING id, asset_id, kind, occurred_on, amount, value_sold, cost_removed, realized_gain, note, created_by_id, created_at
+`
+
+type InsertAssetTransactionParams struct {
+	AssetID      uuid.UUID           `json:"asset_id"`
+	Kind         string              `json:"kind"`
+	OccurredOn   time.Time           `json:"occurred_on"`
+	Amount       decimal.Decimal     `json:"amount"`
+	CreatedByID  uuid.UUID           `json:"created_by_id"`
+	ValueSold    decimal.NullDecimal `json:"value_sold"`
+	CostRemoved  decimal.NullDecimal `json:"cost_removed"`
+	RealizedGain decimal.NullDecimal `json:"realized_gain"`
+	Note         *string             `json:"note"`
+}
+
+func (q *Queries) InsertAssetTransaction(ctx context.Context, arg InsertAssetTransactionParams) (ManualAssetTransaction, error) {
+	row := q.db.QueryRow(ctx, insertAssetTransaction,
+		arg.AssetID,
+		arg.Kind,
+		arg.OccurredOn,
+		arg.Amount,
+		arg.CreatedByID,
+		arg.ValueSold,
+		arg.CostRemoved,
+		arg.RealizedGain,
+		arg.Note,
+	)
+	var i ManualAssetTransaction
+	err := row.Scan(
+		&i.ID,
+		&i.AssetID,
+		&i.Kind,
+		&i.OccurredOn,
+		&i.Amount,
+		&i.ValueSold,
+		&i.CostRemoved,
+		&i.RealizedGain,
+		&i.Note,
+		&i.CreatedByID,
+		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const insertValueChange = `-- name: InsertValueChange :exec
-INSERT INTO manual_asset_value_changes (asset_id, previous_value, new_value, reason, transaction_id)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO manual_asset_value_changes (asset_id, previous_value, new_value, reason, transaction_id, asset_transaction_id)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertValueChangeParams struct {
-	AssetID       uuid.UUID       `json:"asset_id"`
-	PreviousValue decimal.Decimal `json:"previous_value"`
-	NewValue      decimal.Decimal `json:"new_value"`
-	Reason        string          `json:"reason"`
-	TransactionID uuid.NullUUID   `json:"transaction_id"`
+	AssetID            uuid.UUID       `json:"asset_id"`
+	PreviousValue      decimal.Decimal `json:"previous_value"`
+	NewValue           decimal.Decimal `json:"new_value"`
+	Reason             string          `json:"reason"`
+	TransactionID      uuid.NullUUID   `json:"transaction_id"`
+	AssetTransactionID uuid.NullUUID   `json:"asset_transaction_id"`
 }
 
 func (q *Queries) InsertValueChange(ctx context.Context, arg InsertValueChangeParams) error {
@@ -219,12 +329,49 @@ func (q *Queries) InsertValueChange(ctx context.Context, arg InsertValueChangePa
 		arg.NewValue,
 		arg.Reason,
 		arg.TransactionID,
+		arg.AssetTransactionID,
 	)
 	return err
 }
 
+const listAssetTransactions = `-- name: ListAssetTransactions :many
+SELECT id, asset_id, kind, occurred_on, amount, value_sold, cost_removed, realized_gain, note, created_by_id, created_at FROM manual_asset_transactions WHERE asset_id = $1 ORDER BY occurred_on DESC, created_at DESC, id DESC
+`
+
+func (q *Queries) ListAssetTransactions(ctx context.Context, assetID uuid.UUID) ([]ManualAssetTransaction, error) {
+	rows, err := q.db.Query(ctx, listAssetTransactions, assetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ManualAssetTransaction{}
+	for rows.Next() {
+		var i ManualAssetTransaction
+		if err := rows.Scan(
+			&i.ID,
+			&i.AssetID,
+			&i.Kind,
+			&i.OccurredOn,
+			&i.Amount,
+			&i.ValueSold,
+			&i.CostRemoved,
+			&i.RealizedGain,
+			&i.Note,
+			&i.CreatedByID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listManualAssets = `-- name: ListManualAssets :many
-SELECT id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at FROM manual_assets
+SELECT id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at, cost_basis FROM manual_assets
 WHERE space_id = $1 AND deleted_at IS NULL
   AND ($2::text IS NULL OR kind = $2::text)
 ORDER BY kind, created_at, id
@@ -259,6 +406,7 @@ func (q *Queries) ListManualAssets(ctx context.Context, arg ListManualAssetsPara
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.CostBasis,
 		); err != nil {
 			return nil, err
 		}
@@ -271,7 +419,7 @@ func (q *Queries) ListManualAssets(ctx context.Context, arg ListManualAssetsPara
 }
 
 const listValueChanges = `-- name: ListValueChanges :many
-SELECT id, asset_id, previous_value, new_value, reason, transaction_id, changed_at FROM manual_asset_value_changes WHERE asset_id = $1 ORDER BY changed_at DESC, id DESC
+SELECT id, asset_id, previous_value, new_value, reason, transaction_id, changed_at, asset_transaction_id FROM manual_asset_value_changes WHERE asset_id = $1 ORDER BY changed_at DESC, id DESC
 `
 
 func (q *Queries) ListValueChanges(ctx context.Context, assetID uuid.UUID) ([]ManualAssetValueChange, error) {
@@ -291,6 +439,7 @@ func (q *Queries) ListValueChanges(ctx context.Context, assetID uuid.UUID) ([]Ma
 			&i.Reason,
 			&i.TransactionID,
 			&i.ChangedAt,
+			&i.AssetTransactionID,
 		); err != nil {
 			return nil, err
 		}
@@ -314,7 +463,7 @@ func (q *Queries) ManualAssetHasSettlements(ctx context.Context, manualAssetID u
 }
 
 const newestValueChange = `-- name: NewestValueChange :one
-SELECT id, asset_id, previous_value, new_value, reason, transaction_id, changed_at FROM manual_asset_value_changes WHERE asset_id = $1 ORDER BY changed_at DESC, id DESC LIMIT 1
+SELECT id, asset_id, previous_value, new_value, reason, transaction_id, changed_at, asset_transaction_id FROM manual_asset_value_changes WHERE asset_id = $1 ORDER BY changed_at DESC, id DESC LIMIT 1
 `
 
 func (q *Queries) NewestValueChange(ctx context.Context, assetID uuid.UUID) (ManualAssetValueChange, error) {
@@ -328,6 +477,7 @@ func (q *Queries) NewestValueChange(ctx context.Context, assetID uuid.UUID) (Man
 		&i.Reason,
 		&i.TransactionID,
 		&i.ChangedAt,
+		&i.AssetTransactionID,
 	)
 	return i, err
 }
@@ -343,6 +493,21 @@ type SetManualAssetValueParams struct {
 
 func (q *Queries) SetManualAssetValue(ctx context.Context, arg SetManualAssetValueParams) error {
 	_, err := q.db.Exec(ctx, setManualAssetValue, arg.ID, arg.CurrentValue)
+	return err
+}
+
+const setManualAssetValueAndCost = `-- name: SetManualAssetValueAndCost :exec
+UPDATE manual_assets SET current_value = $2, cost_basis = $3, updated_at = now() WHERE id = $1
+`
+
+type SetManualAssetValueAndCostParams struct {
+	ID           uuid.UUID       `json:"id"`
+	CurrentValue decimal.Decimal `json:"current_value"`
+	CostBasis    decimal.Decimal `json:"cost_basis"`
+}
+
+func (q *Queries) SetManualAssetValueAndCost(ctx context.Context, arg SetManualAssetValueAndCostParams) error {
+	_, err := q.db.Exec(ctx, setManualAssetValueAndCost, arg.ID, arg.CurrentValue, arg.CostBasis)
 	return err
 }
 
@@ -363,6 +528,40 @@ func (q *Queries) SoftDeleteManualAsset(ctx context.Context, arg SoftDeleteManua
 	return result.RowsAffected(), nil
 }
 
+const sumRealizedGains = `-- name: SumRealizedGains :many
+SELECT t.asset_id, sum(t.realized_gain)::numeric AS realized_gain
+FROM manual_asset_transactions t
+JOIN manual_assets a ON a.id = t.asset_id
+WHERE a.space_id = $1 AND a.deleted_at IS NULL AND t.kind = 'SELL'
+GROUP BY t.asset_id
+`
+
+type SumRealizedGainsRow struct {
+	AssetID      uuid.UUID       `json:"asset_id"`
+	RealizedGain decimal.Decimal `json:"realized_gain"`
+}
+
+// The realised gain of the sales of each fixed asset of a space (assets without a sale are absent).
+func (q *Queries) SumRealizedGains(ctx context.Context, spaceID uuid.UUID) ([]SumRealizedGainsRow, error) {
+	rows, err := q.db.Query(ctx, sumRealizedGains, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SumRealizedGainsRow{}
+	for rows.Next() {
+		var i SumRealizedGainsRow
+		if err := rows.Scan(&i.AssetID, &i.RealizedGain); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateManualAsset = `-- name: UpdateManualAsset :one
 UPDATE manual_assets SET
     name = $3, icon = $4, currency = $5, current_value = $6,
@@ -370,7 +569,7 @@ UPDATE manual_assets SET
     note = $9,
     updated_at = now()
 WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
-RETURNING id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at
+RETURNING id, space_id, kind, name, icon, currency, current_value, counterparty_name, due_date, note, created_by_id, created_at, updated_at, deleted_at, cost_basis
 `
 
 type UpdateManualAssetParams struct {
@@ -414,6 +613,7 @@ func (q *Queries) UpdateManualAsset(ctx context.Context, arg UpdateManualAssetPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.CostBasis,
 	)
 	return i, err
 }

@@ -27,8 +27,10 @@ type valuationRowBody struct {
 		Value string  `json:"value"`
 		Pct   *string `json:"pct"`
 	} `json:"changeFromPrevious"`
-	IsLatest bool `json:"isLatest"`
-	Base     *struct {
+	IsLatest  bool    `json:"isLatest"`
+	EntryMode string  `json:"entryMode"`
+	PnLInput  *string `json:"pnlInput"`
+	Base      *struct {
 		Currency string `json:"currency"`
 		Value    string `json:"value"`
 		PnL      string `json:"pnl"`
@@ -338,4 +340,78 @@ func TestValuationBackfillMigration(t *testing.T) {
 	s.runMigrationUp("00026_valuations_backfill.sql") // a second run adds nothing
 	require.NoError(t, s.Tx.QueryRow(ctx, `SELECT count(*) FROM investment_valuations WHERE investment_id IN ($1, $2)`, dated.ID, undated.ID).Scan(&n))
 	assert.Equal(t, 2, n)
+}
+
+func (e *valEnv) postPnL(asOf, pnl string) Response {
+	return e.s.Do(http.MethodPost, valURL(e.sid, e.fund.ID), map[string]any{"asOf": asOf, "pnl": pnl}, bearer(e.u.AccessToken))
+}
+
+func TestValuationsTypedAsPnL(t *testing.T) {
+	s := NewTestServer(t)
+	e := newValEnv(t, s) // 10 units, cost 1000
+
+	t.Run("a profit becomes value = cost + pnl, a derived NAV, and the totals follow", func(t *testing.T) {
+		res := e.postPnL("2026-09-30", "250")
+		require.Equal(t, http.StatusCreated, res.Status, string(res.Body))
+		var v valuationRowBody
+		res.JSON(t, &v)
+		assert.Equal(t, "PNL", v.EntryMode)
+		require.NotNil(t, v.PnLInput)
+		assert.True(t, dec("250").Equal(dec(*v.PnLInput)))
+		assert.True(t, dec("1250").Equal(dec(v.Value)))
+		assert.True(t, dec("125").Equal(dec(v.NAV)))
+		assert.True(t, dec("250").Equal(dec(v.PnL)))
+		require.NotNil(t, v.PnLPct)
+		assert.Equal(t, "25.00", *v.PnLPct)
+		e.assertTotals("10", "125")
+	})
+
+	t.Run("a loss replaces the same date; a total loss of the cost is allowed, typed with grouping", func(t *testing.T) {
+		res := e.postPnL("2026-09-30", "-300")
+		require.Equal(t, http.StatusOK, res.Status, string(res.Body))
+		var v valuationRowBody
+		res.JSON(t, &v)
+		assert.True(t, dec("700").Equal(dec(v.Value)))
+		assert.True(t, dec("-300").Equal(dec(v.PnL)))
+		e.assertTotals("10", "70")
+
+		require.Equal(t, http.StatusOK, e.postPnL("2026-09-30", "-1,000").Status)
+		e.assertTotals("10", "0")
+		require.Equal(t, http.StatusOK, e.postPnL("2026-09-30", "+1,000").Status)
+		e.assertTotals("10", "200")
+	})
+
+	t.Run("typing a NAV for the same date switches it back to a NAV entry", func(t *testing.T) {
+		v := e.mustPost("2026-09-30", "110", http.StatusOK)
+		assert.Equal(t, "NAV", v.EntryMode)
+		assert.Nil(t, v.PnLInput)
+		l := e.list()
+		require.Len(t, l.Items, 1)
+		assert.Equal(t, "NAV", l.Items[0].EntryMode)
+	})
+
+	t.Run("rules", func(t *testing.T) {
+		res := e.postPnL("2026-10-31", "-1000.01")
+		require.Equal(t, http.StatusUnprocessableEntity, res.Status, string(res.Body))
+		assert.Equal(t, "PNL_EXCEEDS_COST", errCode(t, res))
+
+		for name, body := range map[string]map[string]any{
+			"both":       {"asOf": "2026-10-31", "nav": "1", "pnl": "1"},
+			"text":       {"asOf": "2026-10-31", "pnl": "lots"},
+			"9 decimals": {"asOf": "2026-10-31", "pnl": "1.123456789"},
+			"huge":       {"asOf": "2026-10-31", "pnl": "100000000000000000000"},
+			"bad group":  {"asOf": "2026-10-31", "pnl": "1,5"},
+		} {
+			r := s.Do(http.MethodPost, valURL(e.sid, e.fund.ID), body, bearer(e.u.AccessToken))
+			assert.Equal(t, http.StatusBadRequest, r.Status, "%s: %s", name, r.Body)
+		}
+		assert.Len(t, e.list().Items, 1, "nothing else was stored")
+	})
+
+	t.Run("not for other assets, nor for other users", func(t *testing.T) {
+		res := s.Do(http.MethodPost, valURL(e.sid, e.btc.ID), map[string]any{"asOf": "2026-09-30", "pnl": "1"}, bearer(e.u.AccessToken))
+		assert.Equal(t, http.StatusUnprocessableEntity, res.Status)
+		outsider := s.register("eve@example.com")
+		expectCrossSpace404(t, s, outsider, http.MethodPost, valURL(e.sid, e.fund.ID), map[string]any{"asOf": "2026-09-30", "pnl": "1"})
+	})
 }

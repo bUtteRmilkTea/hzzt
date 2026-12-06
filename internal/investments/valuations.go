@@ -31,6 +31,16 @@ const (
 	CodeValuationNotFound      = "VALUATION_NOT_FOUND"
 	// CodeNavNotReverted is the warning of a delete that left the investment's NAV as it was (no earlier valuation).
 	CodeNavNotReverted = "NAV_NOT_REVERTED"
+	// CodePnLNeedsPosition: a PnL needs units to turn into a NAV, and the fund holds none.
+	CodePnLNeedsPosition = "PNL_NEEDS_POSITION"
+	// CodePnLBelowCost: the typed loss is larger than the cost, which would make the value negative.
+	CodePnLBelowCost = "PNL_EXCEEDS_COST"
+)
+
+// Entry modes of a valuation: what the user typed.
+const (
+	EntryNAV = "NAV"
+	EntryPnL = "PNL"
 )
 
 var errValuationNF = apperror.New(404, CodeValuationNotFound, "Valuation not found")
@@ -49,11 +59,45 @@ func parseNAV(s string) (decimal.Decimal, error) {
 	return money.Parse(s)
 }
 
-// ValuationInput is a new or replaced valuation.
+// ValuationInput is a new or replaced valuation: either a NAV, or the total PnL of the position (PnL != nil), never both.
 type ValuationInput struct {
 	AsOf time.Time
 	NAV  decimal.Decimal
+	PnL  *decimal.Decimal
 	Note *string
+}
+
+// parsePnL reads a signed amount as the forms write it: -250000, +1,250,000.50.
+func parsePnL(s string) (decimal.Decimal, error) {
+	s = strings.TrimSpace(s)
+	neg := strings.HasPrefix(s, "-")
+	if neg || strings.HasPrefix(s, "+") {
+		s = strings.TrimSpace(s[1:]) // exactly one sign
+	}
+	if strings.HasPrefix(s, "-") || strings.HasPrefix(s, "+") {
+		return decimal.Zero, errors.New("more than one sign")
+	}
+	d, err := parseNAV(s)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if neg {
+		d = d.Neg()
+	}
+	return d, nil
+}
+
+// resolvePnL turns a typed PnL into the stored figures for the position as it is now: value = cost basis + pnl exactly,
+// and nav = value / quantity rounded to 8 places (so quantity x nav can differ from value by a negligible rounding).
+func resolvePnL(quantity, cost, pnl decimal.Decimal) (nav, value decimal.Decimal, err error) {
+	if !quantity.IsPositive() {
+		return nav, value, apperror.Unprocessable(CodePnLNeedsPosition, "The fund holds no units, so a PnL cannot be turned into a value. Record the NAV instead")
+	}
+	value = cost.Add(pnl).Round(priceScale)
+	if value.IsNegative() {
+		return nav, value, apperror.Unprocessable(CodePnLBelowCost, "The loss is larger than the cost of the position")
+	}
+	return value.Div(quantity).Round(priceScale), value, nil
 }
 
 // ValuationRow is a stored valuation with its server computed figures (in the investment's quote currency).
@@ -161,9 +205,18 @@ func (s *Service) AddValuation(ctx context.Context, spaceID, userID, id uuid.UUI
 			return oerr
 		}
 		cost := inv.Quantity.Mul(inv.AvgBuyPrice).Add(inv.Fees).Round(priceScale)
+		nav, value, mode := in.NAV, inv.Quantity.Mul(in.NAV).Round(priceScale), EntryNAV
+		var pnlInput decimal.NullDecimal
+		if in.PnL != nil {
+			if nav, value, err = resolvePnL(inv.Quantity, cost, *in.PnL); err != nil {
+				return err
+			}
+			mode, pnlInput = EntryPnL, decimal.NullDecimal{Decimal: *in.PnL, Valid: true}
+		}
+		in.NAV = nav
 		row, err := q.UpsertValuation(ctx, sqlc.UpsertValuationParams{
-			InvestmentID: inv.ID, AsOf: in.AsOf, Nav: in.NAV, Quantity: inv.Quantity, CostBasis: cost,
-			Value: inv.Quantity.Mul(in.NAV).Round(priceScale), Note: in.Note, CreatedByID: userID,
+			InvestmentID: inv.ID, AsOf: in.AsOf, Nav: nav, Quantity: inv.Quantity, CostBasis: cost,
+			Value: value, Note: in.Note, CreatedByID: userID, EntryMode: mode, PnlInput: pnlInput,
 		})
 		if err != nil {
 			return err
@@ -263,8 +316,11 @@ func (s *Service) DeleteValuation(ctx context.Context, spaceID, userID, id, valu
 type ValuationRequest struct {
 	// AsOf is the date of the NAV, not the day it is typed (YYYY-MM-DD, not in the future).
 	AsOf string `json:"asOf" validate:"required" example:"2026-10-31"`
-	// NAV is the price per unit, as 1534.20 or 1,534.20.
-	NAV  string  `json:"nav" validate:"required" example:"1534.20"`
+	// NAV is the price per unit, as 1534.20 or 1,534.20. Send exactly one of nav or pnl.
+	NAV *string `json:"nav" validate:"omitempty" example:"1534.20"`
+	// PnL is the total profit (or loss, negative) of the position on asOf, as 250000 or -1,250,000.50. The server sets
+	// value = costBasis + pnl and nav = value / quantity. Send exactly one of nav or pnl.
+	PnL  *string `json:"pnl" validate:"omitempty" example:"250000"`
 	Note *string `json:"note" validate:"omitempty"`
 }
 
@@ -295,6 +351,9 @@ type ValuationDTO struct {
 	Value     money.Amount    `json:"value" swaggertype:"string"`
 	Note      *string         `json:"note"`
 	CreatedAt time.Time       `json:"createdAt"`
+	// EntryMode is what the user typed: NAV, or PNL (then pnlInput holds the typed total PnL and nav is derived).
+	EntryMode string        `json:"entryMode" enums:"NAV,PNL"`
+	PnLInput  *money.Amount `json:"pnlInput" swaggertype:"string"`
 	// PnL is value − costBasis and PnLPct is PnL / costBasis × 100 (null when the cost is 0): profit since cost, not a yearly rate.
 	PnL    money.Amount `json:"pnl" swaggertype:"string"`
 	PnLPct *money.Pct   `json:"pnlPct" swaggertype:"string"`
@@ -322,7 +381,11 @@ func toValuationDTO(r ValuationRow, cur string, rate *decimal.Decimal, base stri
 	d := ValuationDTO{
 		ID: r.ID, AsOf: r.AsOf.Format(dateLayout), NAV: r.Nav, Quantity: r.Quantity,
 		CostBasis: money.NewAmount(r.CostBasis, cur), Value: money.NewAmount(r.Value, cur), Note: r.Note, CreatedAt: r.CreatedAt.UTC(),
-		PnL: money.NewAmount(r.PnL, cur), PnLPct: money.PctPtr(r.PnLPct), IsLatest: r.IsLatest,
+		PnL: money.NewAmount(r.PnL, cur), PnLPct: money.PctPtr(r.PnLPct), IsLatest: r.IsLatest, EntryMode: r.EntryMode,
+	}
+	if r.PnlInput.Valid {
+		p := money.NewAmount(r.PnlInput.Decimal, cur)
+		d.PnLInput = &p
 	}
 	if r.HasChange {
 		d.ChangeFromPrevious = &ValuationChangeDTO{Value: money.NewAmount(r.ChangeValue, cur), Pct: money.PctPtr(r.ChangePct)}
@@ -351,18 +414,37 @@ func (h *Handler) valuationFields(req ValuationRequest) (ValuationInput, error) 
 	default:
 		in.AsOf = asOf
 	}
-	nav, err := parseNAV(req.NAV)
 	switch {
-	case err != nil:
-		f["nav"] = "must be a number like 1534.20 or 1,534.20"
-	case nav.IsNegative():
-		f["nav"] = "must not be negative"
-	case !nav.Round(priceScale).Equal(nav):
-		f["nav"] = "must have at most 8 decimal places"
-	case nav.GreaterThanOrEqual(maxValue):
-		f["nav"] = "is too large"
+	case req.NAV != nil && req.PnL != nil:
+		f["nav"] = "send either nav or pnl, not both"
+	case req.NAV == nil && req.PnL == nil:
+		f["nav"] = "is required (or send pnl instead)"
+	case req.PnL != nil:
+		pnl, err := parsePnL(*req.PnL)
+		switch {
+		case err != nil:
+			f["pnl"] = "must be a number like 250000 or -1,250,000.50"
+		case !pnl.Round(priceScale).Equal(pnl):
+			f["pnl"] = "must have at most 8 decimal places"
+		case pnl.Abs().GreaterThanOrEqual(maxValue):
+			f["pnl"] = "is too large"
+		default:
+			in.PnL = &pnl
+		}
 	default:
-		in.NAV = nav
+		nav, err := parseNAV(*req.NAV)
+		switch {
+		case err != nil:
+			f["nav"] = "must be a number like 1534.20 or 1,534.20"
+		case nav.IsNegative():
+			f["nav"] = "must not be negative"
+		case !nav.Round(priceScale).Equal(nav):
+			f["nav"] = "must have at most 8 decimal places"
+		case nav.GreaterThanOrEqual(maxValue):
+			f["nav"] = "is too large"
+		default:
+			in.NAV = nav
+		}
 	}
 	if req.Note != nil {
 		n := strings.TrimSpace(*req.Note)
@@ -378,8 +460,8 @@ func (h *Handler) valuationFields(req ValuationRequest) (ValuationInput, error) 
 
 // addValuation godoc
 //
-//	@Summary		Record the NAV of a mutual fund on a date
-//	@Description	Mutual funds only (422 VALUATIONS_NOT_SUPPORTED otherwise) and the owner only (403 OWNER_ONLY). One valuation per `asOf` date: sending the same date again replaces it (200, the old value is logged), so a typo is fixed by sending it again. The newest valuation is copied into the investment (`manualPrice` = nav, `details.navDate` = asOf) so every total keeps working; an older date only adds history. `manualCurrentValue` is never touched (if one is set it still wins). The quantity and cost basis of the position are snapshotted when it is typed, so a later BUY or SELL does not rewrite an earlier month. There is no reminder or job: the age of the NAV is `valuation.navAgeDays` on the investment.
+//	@Summary		Record the NAV, or the total PnL, of a mutual fund on a date
+//	@Description	Send exactly one of `nav` (price per unit) or `pnl` (the total profit or loss of the position on that date, negative for a loss). With `pnl` the server computes `value` = costBasis + pnl and `nav` = value / quantity (8 places), stores both and remembers what was typed (`entryMode` PNL, `pnlInput`); it needs units (422 PNL_NEEDS_POSITION) and a loss no larger than the cost (422 PNL_EXCEEDS_COST). Mutual funds only (422 VALUATIONS_NOT_SUPPORTED otherwise) and the owner only (403 OWNER_ONLY). One valuation per `asOf` date: sending the same date again replaces it (200, the old value is logged), so a typo is fixed by sending it again. The newest valuation is copied into the investment (`manualPrice` = nav, `details.navDate` = asOf) so every total keeps working; an older date only adds history. `manualCurrentValue` is never touched (if one is set it still wins). The quantity and cost basis of the position are snapshotted when it is typed, so a later BUY or SELL does not rewrite an earlier month. There is no reminder or job: the age of the NAV is `valuation.navAgeDays` on the investment.
 //	@Tags			investments
 //	@Security		BearerAuth
 //	@Accept			json

@@ -16,10 +16,7 @@ import (
 )
 
 // Error codes owned by wrapper allocations (see plan Appendix B).
-const (
-	CodeAllocationExceeds100 = "ALLOCATION_EXCEEDS_100"
-	CodeWrapperNotFound      = "WRAPPER_NOT_FOUND"
-)
+const CodeAllocationExceeds100 = "ALLOCATION_EXCEEDS_100"
 
 // bpsPct renders basis points as a percentage with 2 places ("70.00").
 func bpsToPct(bps int) decimal.Decimal { return decimal.New(int64(bps), -2) }
@@ -35,6 +32,8 @@ func pctToBps(pct decimal.Decimal) (int, bool) {
 // WrapperAlloc is one wrapper's planned and actual share of its asset type.
 type WrapperAlloc struct {
 	AssetType string
+	// AccountID is nil for the unassigned group.
+	AccountID *uuid.UUID
 	// Wrapper is the display name; nil for the unassigned group.
 	Wrapper *string
 	Label   string
@@ -64,15 +63,19 @@ type Allocations struct {
 	Warnings   []currency.Warning
 }
 
-// BuildAllocations merges the stored targets into a grouped portfolio. A target whose wrapper no
-// longer holds any investment (renamed or sold out) is kept and listed with an actual share of
-// 0.00 (nil when the asset type is worth nothing).
-func BuildAllocations(g Grouped, rows []sqlc.InvestmentWrapperAllocation) Allocations {
-	type rk struct{ asset, key string }
+// BuildAllocations merges the stored targets into a grouped portfolio. A target whose account
+// currently holds no live investment (sold out, or set in advance) is kept and listed with an
+// actual share of 0.00 (nil when the asset type is worth nothing). accountNames supplies the
+// name of an account that has a target but no current holdings in g.
+func BuildAllocations(g Grouped, rows []sqlc.InvestmentWrapperAllocation, accountNames map[uuid.UUID]string) Allocations {
+	type rk struct {
+		asset string
+		id    uuid.UUID
+	}
 	targets := map[rk]sqlc.InvestmentWrapperAllocation{}
 	assigned := map[string]int{}
 	for _, r := range rows {
-		targets[rk{r.AssetType, r.WrapperKey}] = r
+		targets[rk{r.AssetType, r.AccountID}] = r
 		assigned[r.AssetType] += int(r.PctBps)
 	}
 	groups := map[string]CategoryGroup{}
@@ -88,12 +91,10 @@ func BuildAllocations(g Grouped, rows []sqlc.InvestmentWrapperAllocation) Alloca
 		for _, w := range cg.Wrappers {
 			seen[w.Key] = true
 			a := WrapperAlloc{AssetType: meta.AssetType, Wrapper: w.Wrapper, Label: groupLabel(w), Key: w.Key, ActualPct: w.PctOfCategory}
-			if t, ok := targets[rk{meta.AssetType, w.Key}]; ok {
-				v := bpsToPct(int(t.PctBps))
-				a.TargetPct = &v
-				if a.Wrapper == nil || WrapperKey(*a.Wrapper) != w.Key {
-					lbl := t.Label
-					a.Wrapper, a.Label = &lbl, lbl
+			if w.AccountID != nil {
+				if t, ok := targets[rk{meta.AssetType, *w.AccountID}]; ok {
+					v := bpsToPct(int(t.PctBps))
+					a.TargetPct = &v
 				}
 			}
 			a.drift()
@@ -101,11 +102,12 @@ func BuildAllocations(g Grouped, rows []sqlc.InvestmentWrapperAllocation) Alloca
 		}
 		var orphans []WrapperAlloc
 		for k, t := range targets {
-			if k.asset != meta.AssetType || seen[k.key] {
+			if k.asset != meta.AssetType || seen[k.id.String()] {
 				continue
 			}
-			lbl, v := t.Label, bpsToPct(int(t.PctBps))
-			a := WrapperAlloc{AssetType: meta.AssetType, Wrapper: &lbl, Label: lbl, Key: k.key, TargetPct: &v}
+			lbl, v := accountNames[k.id], bpsToPct(int(t.PctBps))
+			id := k.id
+			a := WrapperAlloc{AssetType: meta.AssetType, AccountID: &id, Wrapper: &lbl, Label: lbl, Key: id.String(), TargetPct: &v}
 			if hasGroup && cg.Value.IsPositive() {
 				zero := decimal.New(0, -2)
 				a.ActualPct = &zero
@@ -160,19 +162,23 @@ func (s *Service) Allocations(ctx context.Context, spaceID uuid.UUID, includeSha
 	if err != nil {
 		return Allocations{}, err
 	}
+	names, err := s.AccountNames(ctx, spaceID)
+	if err != nil {
+		return Allocations{}, err
+	}
 	rows, err := s.q.ListWrapperAllocations(ctx, spaceID)
 	if err != nil {
 		return Allocations{}, err
 	}
-	return BuildAllocations(Group(res.Summary.Currency, res.Items), rows), nil
+	return BuildAllocations(Group(res.Summary.Currency, res.Items, names), rows, names), nil
 }
 
-// SetWrapperTarget sets (target != nil) or clears (nil) the planned percentage of one wrapper of an
-// asset type. The percentages set in an asset type may add up to at most 100.00 (422
+// SetWrapperTarget sets (target != nil) or clears (nil) the planned percentage of one account of
+// an asset type. The percentages set in an asset type may add up to at most 100.00 (422
 // ALLOCATION_EXCEEDS_100, with the already assigned and the available percentage); the rest stays
-// unallocated. The wrapper must hold a live investment or already have a percentage (404
-// WRAPPER_NOT_FOUND). Concurrent edits of an asset type are serialised.
-func (s *Service) SetWrapperTarget(ctx context.Context, spaceID, userID uuid.UUID, assetType, key string, target *decimal.Decimal) (CategoryAlloc, WrapperAlloc, error) {
+// unallocated. The account must exist in this space and its kind must match the asset type (404
+// ACCOUNT_NOT_FOUND / 422 ACCOUNT_KIND_MISMATCH). Concurrent edits of an asset type are serialised.
+func (s *Service) SetWrapperTarget(ctx context.Context, spaceID, userID, accountID uuid.UUID, assetType string, target *decimal.Decimal) (CategoryAlloc, WrapperAlloc, error) {
 	bps := 0
 	if target != nil {
 		var ok bool
@@ -185,24 +191,22 @@ func (s *Service) SetWrapperTarget(ctx context.Context, spaceID, userID uuid.UUI
 		if err := q.LockWrapperCategory(ctx, spaceID.String()+"/"+assetType); err != nil {
 			return err
 		}
-		label, err := q.LatestWrapperLabel(ctx, sqlc.LatestWrapperLabelParams{SpaceID: spaceID, AssetType: assetType, Column3: key})
-		live := err == nil
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		acc, err := q.GetAccount(ctx, sqlc.GetAccountParams{ID: accountID, SpaceID: spaceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errAccountNF
+		}
+		if err != nil {
 			return err
 		}
-		cur, err := q.GetWrapperAllocation(ctx, sqlc.GetWrapperAllocationParams{SpaceID: spaceID, AssetType: assetType, WrapperKey: key})
-		has := err == nil
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if !live && !has {
-			return apperror.New(404, CodeWrapperNotFound, "No investment is held on this wrapper")
+		if kind, _ := KindForAssetType(assetType); acc.Kind != kind {
+			return apperror.Unprocessable(CodeAccountKindMismatch, "A "+acc.Kind+" account cannot hold a "+assetType+" target").
+				WithDetails(map[string]any{"accountKind": acc.Kind, "assetType": assetType})
 		}
 		if target == nil {
-			_, err := q.DeleteWrapperAllocation(ctx, sqlc.DeleteWrapperAllocationParams{SpaceID: spaceID, AssetType: assetType, WrapperKey: key})
+			_, err := q.DeleteWrapperAllocation(ctx, sqlc.DeleteWrapperAllocationParams{SpaceID: spaceID, AssetType: assetType, AccountID: accountID})
 			return err
 		}
-		others, err := q.SumWrapperAllocations(ctx, sqlc.SumWrapperAllocationsParams{SpaceID: spaceID, AssetType: assetType, WrapperKey: key})
+		others, err := q.SumWrapperAllocations(ctx, sqlc.SumWrapperAllocationsParams{SpaceID: spaceID, AssetType: assetType, AccountID: accountID})
 		if err != nil {
 			return err
 		}
@@ -211,11 +215,8 @@ func (s *Service) SetWrapperTarget(ctx context.Context, spaceID, userID uuid.UUI
 				"assigned": bpsToPct(int(others)).StringFixed(2), "available": bpsToPct(10000 - int(others)).StringFixed(2),
 			})
 		}
-		if !live {
-			label = cur.Label
-		}
 		_, err = q.UpsertWrapperAllocation(ctx, sqlc.UpsertWrapperAllocationParams{
-			SpaceID: spaceID, AssetType: assetType, WrapperKey: key, Label: label, PctBps: int32(bps), UpdatedByID: userID,
+			SpaceID: spaceID, AssetType: assetType, AccountID: accountID, PctBps: int32(bps), UpdatedByID: userID,
 		})
 		return err
 	})
@@ -226,15 +227,15 @@ func (s *Service) SetWrapperTarget(ctx context.Context, spaceID, userID uuid.UUI
 	if err != nil {
 		return CategoryAlloc{}, WrapperAlloc{}, err
 	}
-	cat, w, ok := all.find(assetType, key)
-	if !ok { // an orphaned percentage was cleared: nothing of it is left to list
-		sum, err := s.q.SumWrapperAllocations(ctx, sqlc.SumWrapperAllocationsParams{SpaceID: spaceID, AssetType: assetType, WrapperKey: ""})
+	cat, w, ok := all.find(assetType, accountID.String())
+	if !ok { // the percentage was cleared and the account has no live holdings here: nothing is left to list
+		sum, err := s.q.SumWrapperAllocations(ctx, sqlc.SumWrapperAllocationsParams{SpaceID: spaceID, AssetType: assetType, AccountID: accountID})
 		if err != nil {
 			return CategoryAlloc{}, WrapperAlloc{}, err
 		}
 		meta, _ := MetaFor(assetType)
 		return CategoryAlloc{AssetType: assetType, Label: meta.Label, AssignedPct: bpsToPct(int(sum)), UnallocatedPct: bpsToPct(10000 - int(sum))},
-			WrapperAlloc{AssetType: assetType, Key: key, Label: key}, nil
+			WrapperAlloc{AssetType: assetType, AccountID: &accountID, Key: accountID.String(), Label: accountID.String()}, nil
 	}
 	return cat, w, nil
 }

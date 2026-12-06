@@ -84,6 +84,21 @@ func NewService(database DB, cur *currency.Service, txn *transactions.Service, n
 type Asset struct {
 	sqlc.ManualAsset
 	History []sqlc.ManualAssetValueChange // newest first; only filled by Get
+	// RealizedGain is the gain of the asset's sales so far (fixed assets; zero without a sale).
+	RealizedGain decimal.Decimal
+}
+
+// realizedGains maps each fixed asset of the space to the gain of its sales.
+func (s *Service) realizedGains(ctx context.Context, spaceID uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+	rows, err := s.q.SumRealizedGains(ctx, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[uuid.UUID]decimal.Decimal, len(rows))
+	for _, r := range rows {
+		m[r.AssetID] = r.RealizedGain
+	}
+	return m, nil
 }
 
 // CreateInput describes a new asset.
@@ -144,10 +159,14 @@ func (s *Service) List(ctx context.Context, spaceID uuid.UUID, kind string) (Lis
 	if err != nil {
 		return ListResult{}, err
 	}
+	gains, err := s.realizedGains(ctx, spaceID)
+	if err != nil {
+		return ListResult{}, err
+	}
 	res := ListResult{Items: make([]Asset, 0, len(rows)), Totals: map[string]currency.AggregateResult{}}
 	byKind := map[string][]currency.MoneyItem{}
 	for _, r := range rows {
-		res.Items = append(res.Items, Asset{ManualAsset: r})
+		res.Items = append(res.Items, Asset{ManualAsset: r, RealizedGain: gains[r.ID]})
 		byKind[r.Kind] = append(byKind[r.Kind], currency.MoneyItem{Label: r.Name, Amount: r.CurrentValue, Currency: r.Currency})
 	}
 	for kind, items := range byKind {
@@ -183,7 +202,11 @@ func (s *Service) Get(ctx context.Context, spaceID, id uuid.UUID) (Asset, error)
 		return Asset{}, err
 	}
 	h, err := s.q.ListValueChanges(ctx, id)
-	return Asset{ManualAsset: a, History: h}, err
+	if err != nil {
+		return Asset{}, err
+	}
+	gains, err := s.realizedGains(ctx, spaceID)
+	return Asset{ManualAsset: a, History: h, RealizedGain: gains[id]}, err
 }
 
 // Optional is a PATCH field that distinguishes "not sent" from an explicit null.
@@ -430,6 +453,13 @@ func (s *Service) RevertValueChange(ctx context.Context, spaceID, assetID, chang
 			e := apperror.Conflict(CodeUseSettlementDelete, "This entry belongs to a settlement: delete the settlement instead")
 			if c.TransactionID.Valid {
 				return e.WithDetails(map[string]any{"transactionId": c.TransactionID.UUID.String()})
+			}
+			return e.WithDetails(map[string]any{"transactionId": nil})
+		}
+		if c.Reason == ReasonTransaction {
+			e := apperror.Conflict(CodeUseTxDelete, "This entry belongs to a purchase or sale: delete the transaction instead")
+			if c.AssetTransactionID.Valid {
+				return e.WithDetails(map[string]any{"transactionId": c.AssetTransactionID.UUID.String()})
 			}
 			return e.WithDetails(map[string]any{"transactionId": nil})
 		}

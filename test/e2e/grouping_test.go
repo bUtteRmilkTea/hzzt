@@ -28,6 +28,7 @@ type groupedBody struct {
 		AssignedPct    string  `json:"assignedPct"`
 		UnallocatedPct string  `json:"unallocatedPct"`
 		Wrappers       []struct {
+			AccountID     *string          `json:"accountId"`
 			Wrapper       *string          `json:"wrapper"`
 			Label         string           `json:"label"`
 			Key           string           `json:"key"`
@@ -52,57 +53,64 @@ func (s *TestServer) grouped(u session, sid, query string) groupedBody {
 	return g
 }
 
-func crypto(name, exchange, qty, price string) map[string]any {
-	return map[string]any{"assetType": "CRYPTO", "name": name, "symbol": strings.ToUpper(name[:3]), "quantity": qty,
-		"avgBuyPrice": price, "manualPrice": price, "priceMode": "MANUAL", "details": map[string]any{"exchangeOrWallet": exchange}}
+// crypto builds a CRYPTO create body; accountID is "" for ungrouped.
+func crypto(name, accountID, qty, price string) map[string]any {
+	m := map[string]any{"assetType": "CRYPTO", "name": name, "symbol": strings.ToUpper(name[:3]), "quantity": qty,
+		"avgBuyPrice": price, "manualPrice": price, "priceMode": "MANUAL"}
+	if accountID != "" {
+		m["accountId"] = accountID
+	}
+	return m
 }
 
-func TestInvestmentWrapperColumn(t *testing.T) {
+func TestInvestmentAccountAssignment(t *testing.T) {
 	s := NewTestServer(t)
 	e := newInvEnv(s)
 
-	t.Run("an old client sending the broker in details still sets the wrapper", func(t *testing.T) {
-		assert.Equal(t, "Binance", *e.must(crypto("Bitcoin", "  Binance ", "1", "100")).Wrapper)
+	t.Run("the legacy broker/exchange detail fields derive nothing any more", func(t *testing.T) {
+		got := e.must(map[string]any{"assetType": "CRYPTO", "name": "Bitcoin", "symbol": "BTC", "quantity": "1", "avgBuyPrice": "100", "manualPrice": "100",
+			"details": map[string]any{"exchangeOrWallet": "Binance"}})
+		assert.Nil(t, got.AccountID)
 		idx := e.must(map[string]any{"assetType": "ID_STOCK", "name": "BCA", "symbol": "BBCA", "avgBuyPrice": "9000", "manualPrice": "9500",
 			"details": map[string]any{"broker": "Stockbit", "lots": 1}})
-		assert.Equal(t, "Stockbit", *idx.Wrapper)
-		us := e.must(map[string]any{"assetType": "US_STOCK", "name": "Apple", "symbol": "AAPL", "quantity": "1", "manualPrice": "10",
-			"details": map[string]any{"exchange": "NASDAQ", "platform": "Robinhood"}})
-		assert.Equal(t, "Robinhood", *us.Wrapper, "the platform, not the listing venue")
-		bare := e.must(map[string]any{"assetType": "US_STOCK", "name": "Tesla", "symbol": "TSLA", "quantity": "1", "manualPrice": "10",
-			"details": map[string]any{"exchange": "NASDAQ"}})
-		assert.Nil(t, bare.Wrapper)
+		assert.Nil(t, idx.AccountID)
 	})
 
-	t.Run("an explicit wrapper wins, is normalised and validated", func(t *testing.T) {
-		body := crypto("Ether", "Binance", "1", "10")
-		body["wrapper"] = "  Ledger   Nano "
-		assert.Equal(t, "Ledger Nano", *e.must(body).Wrapper)
-		body["wrapper"] = strings.Repeat("x", 61)
-		res := e.post(body)
-		require.Equal(t, http.StatusBadRequest, res.Status, string(res.Body))
-		assert.Equal(t, "VALIDATION_FAILED", errCode(t, res))
-	})
+	t.Run("accountId assigns at create and can be moved or cleared by patch", func(t *testing.T) {
+		binance := s.newAccount(e.u, e.sid, "Binance", "EXCHANGE")
+		ledger := s.newAccount(e.u, e.sid, "Ledger", "EXCHANGE")
+		c := e.must(crypto("Solana", binance.ID, "2", "50"))
+		require.NotNil(t, c.AccountID)
+		assert.Equal(t, binance.ID, *c.AccountID)
 
-	t.Run("patch: set, old details key maps to it, null clears it, trades keep it", func(t *testing.T) {
-		c := e.must(crypto("Solana", "Kraken", "2", "50"))
-		require.Equal(t, "Kraken", *c.Wrapper)
-		res := e.patch(c.ID, map[string]any{"wrapper": "Cold storage"})
+		res := e.patch(c.ID, map[string]any{"accountId": ledger.ID})
 		require.Equal(t, http.StatusOK, res.Status, string(res.Body))
-		assert.Equal(t, "Cold storage", *e.get(c.ID).Wrapper)
-		e.patch(c.ID, map[string]any{"name": "Solana 2"})
-		assert.Equal(t, "Cold storage", *e.get(c.ID).Wrapper, "an unrelated edit keeps it")
-		e.patch(c.ID, map[string]any{"details": map[string]any{"exchangeOrWallet": "Coinbase"}})
-		assert.Equal(t, "Coinbase", *e.get(c.ID).Wrapper, "an old client sending the exchange in details still sets the wrapper")
-		e.patch(c.ID, map[string]any{"wrapper": "Cold storage"})
-		e.patch(c.ID, map[string]any{"wrapper": nil})
-		assert.Nil(t, e.get(c.ID).Wrapper, "null clears it (the details no longer hold a broker)")
-		e.patch(c.ID, map[string]any{"wrapper": "Coinbase"})
+		assert.Equal(t, ledger.ID, *e.get(c.ID).AccountID)
 
+		e.patch(c.ID, map[string]any{"name": "Solana 2"})
+		assert.Equal(t, ledger.ID, *e.get(c.ID).AccountID, "an unrelated edit keeps it")
+
+		res = e.patch(c.ID, map[string]any{"accountId": nil})
+		require.Equal(t, http.StatusOK, res.Status, string(res.Body))
+		assert.Nil(t, e.get(c.ID).AccountID, "null clears it")
+
+		e.patch(c.ID, map[string]any{"accountId": binance.ID})
 		w := s.newWallet(e.u, e.sid, map[string]any{"type": "BANK", "name": "Cash", "icon": "x", "currency": "USD", "initialBalance": "1000"})
 		res = s.Do(http.MethodPost, trURL(e.sid), map[string]any{"from": walletEnd(w), "to": leg(c.ID, "1", "10", "")}, bearer(e.u.AccessToken))
 		require.Equal(t, http.StatusCreated, res.Status, string(res.Body))
-		assert.Equal(t, "Coinbase", *e.get(c.ID).Wrapper, "a trade does not clear it")
+		assert.Equal(t, binance.ID, *e.get(c.ID).AccountID, "a trade does not clear it")
+	})
+
+	t.Run("kind must match the asset type", func(t *testing.T) {
+		securities := s.newAccount(e.u, e.sid, "Stockbit", "SECURITIES")
+		res := e.post(crypto("Ether", securities.ID, "1", "10"))
+		require.Equal(t, http.StatusUnprocessableEntity, res.Status, string(res.Body))
+		assert.Equal(t, "ACCOUNT_KIND_MISMATCH", errCode(t, res))
+	})
+
+	t.Run("unknown account is 404", func(t *testing.T) {
+		res := e.post(crypto("Tether", "00000000-0000-0000-0000-000000000000", "1", "1"))
+		assert.Equal(t, http.StatusNotFound, res.Status)
 	})
 }
 
@@ -112,15 +120,19 @@ func TestGroupedInvestments(t *testing.T) {
 	require.NoError(t, s.Currency.Refresh(ctx))
 	e := newInvEnv(s)
 	e.setSpace(map[string]any{"baseCurrency": "USD"})
-	e.must(crypto("Bitcoin", "Binance", "1", "300"))
-	e.must(crypto("Ether", "binance ", "1", "100")) // same group, other casing
-	e.must(crypto("Solana", "Ledger", "1", "100"))
+	binance := s.newAccount(e.u, e.sid, "Binance", "EXCHANGE")
+	ledgerAcc := s.newAccount(e.u, e.sid, "Ledger", "EXCHANGE")
+	robinhood := s.newAccount(e.u, e.sid, "Robinhood", "SECURITIES")
+	bibit := s.newAccount(e.u, e.sid, "Bibit", "FUNDS")
+	e.must(crypto("Bitcoin", binance.ID, "1", "300"))
+	e.must(crypto("Ether", binance.ID, "1", "100")) // same account, same group
+	e.must(crypto("Solana", ledgerAcc.ID, "1", "100"))
 	e.must(map[string]any{"assetType": "CRYPTO", "name": "Loose", "symbol": "LOO", "quantity": "1", "manualPrice": "50", "avgBuyPrice": "50"})
 	e.must(map[string]any{"assetType": "US_STOCK", "name": "Apple", "symbol": "AAPL", "quantity": "1", "manualPrice": "450", "avgBuyPrice": "400",
-		"details": map[string]any{"exchange": "NASDAQ", "platform": "Robinhood"}})
+		"accountId": robinhood.ID, "details": map[string]any{"exchange": "NASDAQ"}})
 	// a currency without a rate: listed, left out of the sums, reported
 	e.must(map[string]any{"assetType": "MUTUAL_FUND", "name": "Odd fund", "quantity": "1", "manualPrice": "70", "avgBuyPrice": "70",
-		"quoteCurrency": "CHF", "wrapper": "Bibit", "details": map[string]any{"fundType": "EQUITY"}})
+		"quoteCurrency": "CHF", "accountId": bibit.ID, "details": map[string]any{"fundType": "EQUITY"}})
 
 	flat := e.list("")
 	g := s.grouped(e.u, e.sid, "")
@@ -139,14 +151,14 @@ func TestGroupedInvestments(t *testing.T) {
 		assert.True(t, pct.Equal(dec("100")), pct.String())
 	})
 
-	t.Run("categories, merged wrappers, unassigned", func(t *testing.T) {
+	t.Run("categories, accounts, unassigned", func(t *testing.T) {
 		require.Len(t, g.Categories, 3, "crypto, US stock, mutual fund; empty types are left out")
 		c := g.Categories[0]
 		assert.Equal(t, "CRYPTO", c.AssetType)
 		assert.Equal(t, "Crypto", c.Label)
 		require.Len(t, c.Wrappers, 3)
 		b := c.Wrappers[0]
-		assert.Equal(t, "binance", b.Key)
+		assert.Equal(t, binance.ID, b.Key)
 		assert.Equal(t, 2, b.Count)
 		assert.True(t, dec("400").Equal(dec(b.Value)))
 		assert.Equal(t, "72.73", *b.PctOfCategory, "400 of 550")
@@ -209,9 +221,10 @@ func TestGroupedInvestments(t *testing.T) {
 
 func TestGroupedIncludesSharedInAndIsMembersOnly(t *testing.T) {
 	s := NewTestServer(t)
-	e := newShareEnv(t, s) // Jane's AAPL, no platform: unassigned
+	e := newShareEnv(t, s) // Jane's AAPL, no account: unassigned
 	bob := s.register("bob@example.com")
-	own := (&invEnv{s: s, u: bob, sid: spaceIDOf(bob)}).must(crypto("Bitcoin", "Binance", "1", "100"))
+	bobAcc := s.newAccount(bob, spaceIDOf(bob), "Binance", "EXCHANGE")
+	own := (&invEnv{s: s, u: bob, sid: spaceIDOf(bob)}).must(crypto("Bitcoin", bobAcc.ID, "1", "100"))
 	require.NotEmpty(t, own.ID)
 	out := e.mustPut(owner("50"), emailP("bob@example.com", "Bob", "50"))
 	require.Equal(t, http.StatusOK, s.acceptShare(bob, byName(out.Items, "Bob").ID, spaceIDOf(bob)).Status)

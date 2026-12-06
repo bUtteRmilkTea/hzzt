@@ -51,6 +51,9 @@ func (h *Handler) Mount(r chi.Router) {
 		r.Post(p+"/{id}/settlements", h.settle)
 		r.Delete(p+"/{id}/settlements/{txnId}", h.deleteSettlement)
 		r.Delete(p+"/{id}/value-changes/{changeId}", h.revertValueChange)
+		r.Get(p+"/{id}/transactions", h.transactions)
+		r.Post(p+"/{id}/transactions", h.addTransaction)
+		r.Delete(p+"/{id}/transactions/{txId}", h.deleteTransaction)
 	})
 }
 
@@ -59,29 +62,35 @@ func (h *Handler) Mount(r chi.Router) {
 // ValueChangeDTO is one entry of an asset's value history.
 type ValueChangeDTO struct {
 	ID uuid.UUID `json:"id"`
-	// CanRevert is true for the newest value change (undo it with DELETE .../value-changes/{id}) and for a settlement entry whose settlement still exists (undo it with the settlement delete). The entry that created the asset can never be reverted.
+	// CanRevert is true for the newest value change (undo it with DELETE .../value-changes/{id}) and for a settlement entry whose settlement still exists (undo it with the settlement delete). The entry that created the asset can never be reverted, and a TRANSACTION entry is undone by deleting its purchase or sale (DELETE .../transactions/{txId}).
 	CanRevert     bool         `json:"canRevert"`
 	PreviousValue money.Amount `json:"previousValue" swaggertype:"string"`
 	NewValue      money.Amount `json:"newValue" swaggertype:"string"`
-	Reason        string       `json:"reason" enums:"MANUAL,SETTLEMENT"`
+	Reason        string       `json:"reason" enums:"MANUAL,SETTLEMENT,TRANSACTION"`
 	TransactionID *uuid.UUID   `json:"transactionId"`
-	ChangedAt     time.Time    `json:"changedAt"`
+	// AssetTransactionID is the purchase or sale behind a TRANSACTION entry (null once it is deleted).
+	AssetTransactionID *uuid.UUID `json:"assetTransactionId"`
+	ChangedAt          time.Time  `json:"changedAt"`
 }
 
 // AssetDTO is the public representation of a manual asset.
 type AssetDTO struct {
-	ID               uuid.UUID        `json:"id"`
-	Kind             string           `json:"kind" enums:"FIXED_ASSET,RECEIVABLE,LIABILITY"`
-	Name             string           `json:"name"`
-	Icon             string           `json:"icon"`
-	Currency         string           `json:"currency" example:"IDR"`
-	CurrentValue     money.Amount     `json:"currentValue" swaggertype:"string" example:"500.00"` // in the asset's currency (IDR and JPY: no decimals, others 2); a liability's outstanding amount
-	CounterpartyName *string          `json:"counterpartyName"`
-	DueDate          *string          `json:"dueDate" example:"2026-12-31"`
-	Note             *string          `json:"note"`
-	History          []ValueChangeDTO `json:"history,omitempty"` // detail only, newest first
-	CreatedAt        time.Time        `json:"createdAt"`
-	UpdatedAt        time.Time        `json:"updatedAt"`
+	ID               uuid.UUID    `json:"id"`
+	Kind             string       `json:"kind" enums:"FIXED_ASSET,RECEIVABLE,LIABILITY"`
+	Name             string       `json:"name"`
+	Icon             string       `json:"icon"`
+	Currency         string       `json:"currency" example:"IDR"`
+	CurrentValue     money.Amount `json:"currentValue" swaggertype:"string" example:"500.00"` // in the asset's currency (IDR and JPY: no decimals, others 2); a liability's outstanding amount
+	CounterpartyName *string      `json:"counterpartyName"`
+	DueDate          *string      `json:"dueDate" example:"2026-12-31"`
+	Note             *string      `json:"note"`
+	// CostBasis, UnrealizedGain (currentValue − costBasis) and RealizedGain (the gain of the sales) are set for fixed assets only.
+	CostBasis      *money.Amount    `json:"costBasis,omitempty" swaggertype:"string"`
+	UnrealizedGain *money.Amount    `json:"unrealizedGain,omitempty" swaggertype:"string"`
+	RealizedGain   *money.Amount    `json:"realizedGain,omitempty" swaggertype:"string"`
+	History        []ValueChangeDTO `json:"history,omitempty"` // detail only, newest first
+	CreatedAt      time.Time        `json:"createdAt"`
+	UpdatedAt      time.Time        `json:"updatedAt"`
 }
 
 func toDTO(a Asset) AssetDTO {
@@ -93,11 +102,19 @@ func toDTO(a Asset) AssetDTO {
 		s := a.DueDate.Format("2006-01-02")
 		d.DueDate = &s
 	}
+	if a.Kind == KindFixedAsset {
+		cb, ug, rg := money.NewAmount(a.CostBasis, a.Currency), money.NewAmount(a.CurrentValue.Sub(a.CostBasis), a.Currency), money.NewAmount(a.RealizedGain, a.Currency)
+		d.CostBasis, d.UnrealizedGain, d.RealizedGain = &cb, &ug, &rg
+	}
 	for i, h := range a.History {
 		c := ValueChangeDTO{ID: h.ID, CanRevert: canRevert(a.History, i), PreviousValue: money.NewAmount(h.PreviousValue, a.Currency), NewValue: money.NewAmount(h.NewValue, a.Currency), Reason: h.Reason, ChangedAt: h.ChangedAt.UTC()}
 		if h.TransactionID.Valid {
 			id := h.TransactionID.UUID
 			c.TransactionID = &id
+		}
+		if h.AssetTransactionID.Valid {
+			id := h.AssetTransactionID.UUID
+			c.AssetTransactionID = &id
 		}
 		d.History = append(d.History, c)
 	}
@@ -110,6 +127,9 @@ func canRevert(history []sqlc.ManualAssetValueChange, i int) bool {
 	h := history[i]
 	if h.Reason == ReasonSettlement {
 		return h.TransactionID.Valid
+	}
+	if h.Reason == ReasonTransaction {
+		return false
 	}
 	return i == 0 && i != len(history)-1
 }
@@ -565,6 +585,184 @@ func (h *Handler) revertValueChange(w http.ResponseWriter, r *http.Request) {
 	var a Asset
 	if err == nil {
 		a, err = h.svc.RevertValueChange(r.Context(), spaces.SpaceIDFromContext(r.Context()), aid, cid)
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toDTO(a))
+}
+
+// --- fixed asset purchases and sales ------------------------------------------------
+
+type txRequest struct {
+	Kind       string           `json:"kind" validate:"required,oneof=BUY SELL"`
+	OccurredOn string           `json:"occurredOn" validate:"required,max=10" example:"2026-12-01"`
+	Amount     *decimal.Decimal `json:"amount" validate:"required" swaggertype:"string" example:"1500"`
+	ValueSold  *decimal.Decimal `json:"valueSold" swaggertype:"string" example:"1000"`
+	Note       *string          `json:"note" validate:"omitempty,max=2000"`
+}
+
+// TransactionDTO is a purchase or sale of a fixed asset.
+type TransactionDTO struct {
+	ID         uuid.UUID    `json:"id"`
+	Kind       string       `json:"kind" enums:"BUY,SELL"`
+	OccurredOn string       `json:"occurredOn" example:"2026-12-01"`
+	Amount     money.Amount `json:"amount" swaggertype:"string"` // paid (BUY) or received (SELL)
+	// ValueSold, CostRemoved and RealizedGain are set for a SELL only.
+	ValueSold    *money.Amount `json:"valueSold" swaggertype:"string"`
+	CostRemoved  *money.Amount `json:"costRemoved" swaggertype:"string"`
+	RealizedGain *money.Amount `json:"realizedGain" swaggertype:"string"`
+	Note         *string       `json:"note"`
+	CreatedAt    time.Time     `json:"createdAt"`
+	// CanDelete is true for the transaction behind the asset's newest value change.
+	CanDelete bool `json:"canDelete"`
+}
+
+// TransactionListResponse lists the purchases and sales of a fixed asset, newest first.
+type TransactionListResponse struct {
+	Currency string           `json:"currency" example:"IDR"`
+	Items    []TransactionDTO `json:"items"`
+}
+
+// TransactionResponse is the new transaction and the asset after it.
+type TransactionResponse struct {
+	Transaction TransactionDTO `json:"transaction"`
+	Asset       AssetDTO       `json:"asset"`
+}
+
+func toTxDTO(t sqlc.ManualAssetTransaction, cur string, deletable uuid.NullUUID) TransactionDTO {
+	opt := func(d decimal.NullDecimal) *money.Amount {
+		if !d.Valid {
+			return nil
+		}
+		a := money.NewAmount(d.Decimal, cur)
+		return &a
+	}
+	return TransactionDTO{
+		ID: t.ID, Kind: t.Kind, OccurredOn: t.OccurredOn.Format("2006-01-02"), Amount: money.NewAmount(t.Amount, cur),
+		ValueSold: opt(t.ValueSold), CostRemoved: opt(t.CostRemoved), RealizedGain: opt(t.RealizedGain),
+		Note: t.Note, CreatedAt: t.CreatedAt.UTC(), CanDelete: deletable.Valid && deletable.UUID == t.ID,
+	}
+}
+
+// transactions godoc
+//
+//	@Summary		Purchases and sales of a fixed asset
+//	@Description	Newest first. Fixed assets only (422 ASSET_TRANSACTION_NOT_SUPPORTED). `canDelete` marks the one transaction that can be deleted now.
+//	@Tags			manual-assets
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			spaceId	path		string	true	"Space ID"
+//	@Param			id		path		string	true	"Asset ID"
+//	@Success		200		{object}	TransactionListResponse
+//	@Failure		404		{object}	httpx.ErrorEnvelope
+//	@Failure		422		{object}	httpx.ErrorEnvelope	"ASSET_TRANSACTION_NOT_SUPPORTED"
+//	@Router			/spaces/{spaceId}/manual-assets/{id}/transactions [get]
+func (h *Handler) transactions(w http.ResponseWriter, r *http.Request) {
+	spaceID := spaces.SpaceIDFromContext(r.Context())
+	id, err := assetID(r)
+	var a Asset
+	var res TxList
+	if err == nil {
+		if a, err = h.svc.Get(r.Context(), spaceID, id); err == nil {
+			res, err = h.svc.Transactions(r.Context(), spaceID, id)
+		}
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	cur := strings.TrimSpace(a.Currency)
+	out := TransactionListResponse{Currency: cur, Items: make([]TransactionDTO, 0, len(res.Items))}
+	for _, t := range res.Items {
+		out.Items = append(out.Items, toTxDTO(t, cur, res.DeletableID))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// addTransaction godoc
+//
+//	@Summary		Record a purchase or a sale of a fixed asset (no wallet moves)
+//	@Description	BUY: `amount` is what was paid; the asset's cost basis and `currentValue` both go up by it. SELL: `amount` is what was received and `valueSold` the part of the current value that leaves (the whole value for a full sale, at most `currentValue`); the cost basis goes down in proportion, and `realizedGain` = amount − the cost that left. Both are written to the value history as a TRANSACTION entry. Purchases and sales count as money put in or taken out (not market change) in the net-worth history. Fixed assets only; `occurredOn` must not be in the future.
+//	@Tags			manual-assets
+//	@Security		BearerAuth
+//	@Accept			json
+//	@Produce		json
+//	@Param			spaceId	path		string		true	"Space ID"
+//	@Param			id		path		string		true	"Asset ID"
+//	@Param			body	body		txRequest	true	"Purchase or sale"
+//	@Success		201		{object}	TransactionResponse
+//	@Failure		400		{object}	httpx.ErrorEnvelope
+//	@Failure		404		{object}	httpx.ErrorEnvelope
+//	@Failure		422		{object}	httpx.ErrorEnvelope	"ASSET_TRANSACTION_NOT_SUPPORTED, SELL_EXCEEDS_VALUE"
+//	@Router			/spaces/{spaceId}/manual-assets/{id}/transactions [post]
+func (h *Handler) addTransaction(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
+	id, err := assetID(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	req, err := httpx.DecodeAndValidate[txRequest](r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	f := map[string]any{}
+	on := parseDate(f, "occurredOn", &req.OccurredOn)
+	if on != nil && on.After(h.svc.now().UTC().Add(24*time.Hour)) {
+		f["occurredOn"] = "must not be in the future"
+	}
+	checkValue(f, "amount", req.Amount, req.Kind == TxBuy)
+	checkValue(f, "valueSold", req.ValueSold, true)
+	note := cleanText(f, "note", req.Note, 1000)
+	switch {
+	case req.Kind == TxSell && req.ValueSold == nil:
+		f["valueSold"] = "is required for a sale"
+	case req.Kind == TxBuy && req.ValueSold != nil:
+		f["valueSold"] = "is only for a sale"
+	}
+	if err := fieldsErr(f); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	spaceID := spaces.SpaceIDFromContext(r.Context())
+	t, a, err := h.svc.AddTransaction(r.Context(), spaceID, user.ID, id, TxInput{
+		Kind: req.Kind, OccurredOn: *on, Amount: *req.Amount, ValueSold: req.ValueSold, Note: note,
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, TransactionResponse{Transaction: toTxDTO(t, strings.TrimSpace(a.Currency), uuid.NullUUID{UUID: t.ID, Valid: true}), Asset: toDTO(a)})
+}
+
+// deleteTransaction godoc
+//
+//	@Summary		Undo a purchase or sale of a fixed asset
+//	@Description	Value and cost basis go back as they were and the value-history entry is removed. Only the transaction behind the newest value change can be deleted (409 VALUE_CHANGED_SINCE otherwise); see `canDelete`. Answers the asset.
+//	@Tags			manual-assets
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			spaceId	path		string	true	"Space ID"
+//	@Param			id		path		string	true	"Asset ID"
+//	@Param			txId	path		string	true	"Transaction ID"
+//	@Success		200		{object}	AssetDTO
+//	@Failure		404		{object}	httpx.ErrorEnvelope	"MANUAL_ASSET_NOT_FOUND, ASSET_TRANSACTION_NOT_FOUND"
+//	@Failure		409		{object}	httpx.ErrorEnvelope	"VALUE_CHANGED_SINCE"
+//	@Router			/spaces/{spaceId}/manual-assets/{id}/transactions/{txId} [delete]
+func (h *Handler) deleteTransaction(w http.ResponseWriter, r *http.Request) {
+	aid, err := assetID(r)
+	var tid uuid.UUID
+	if err == nil {
+		if tid, err = uuid.Parse(chi.URLParam(r, "txId")); err != nil {
+			err = errTxNF
+		}
+	}
+	var a Asset
+	if err == nil {
+		a, err = h.svc.DeleteTransaction(r.Context(), spaces.SpaceIDFromContext(r.Context()), aid, tid)
 	}
 	if err != nil {
 		httpx.WriteError(w, r, err)

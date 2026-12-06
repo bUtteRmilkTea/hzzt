@@ -131,36 +131,46 @@ type CreateInput struct {
 func (s *Service) Create(ctx context.Context, spaceID, userID uuid.UUID, in CreateInput) (Detail, error) {
 	var id uuid.UUID
 	err := db.WithTx(ctx, s.db, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		w, err := loadWallet(ctx, q, spaceID, in.WalletID)
-		if err != nil {
-			return err
-		}
-		p := sqlc.CreateTransactionParams{
-			SpaceID: spaceID, Type: in.Type, Title: cleanText(in.Title), Note: cleanText(in.Note),
-			Amount: in.Amount, Currency: w.Currency, WalletID: nu(w.ID),
-			OccurredAt: s.now().UTC(), CreatedByID: userID,
-		}
-		if in.OccurredAt != nil {
-			p.OccurredAt = in.OccurredAt.UTC()
-		}
-		if in.CategoryID != nil {
-			if err := checkCategory(ctx, q, spaceID, *in.CategoryID, in.Type); err != nil {
-				return err
-			}
-			p.CategoryID = nu(*in.CategoryID)
-		}
-		t, err := q.CreateTransaction(ctx, p)
-		if err != nil {
-			return fmt.Errorf("create transaction: %w", err)
-		}
-		id = t.ID
-		return ledger.Apply(ctx, tx, t)
+		var err error
+		id, err = s.CreateInTx(ctx, tx, spaceID, userID, in)
+		return err
 	})
 	if err != nil {
 		return Detail{}, err
 	}
 	return s.Get(ctx, spaceID, id)
+}
+
+// CreateInTx is Create inside the caller's transaction (recurring plans confirm an occurrence and
+// advance the plan atomically). It returns the new transaction's id.
+func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, spaceID, userID uuid.UUID, in CreateInput) (uuid.UUID, error) {
+	q := s.q.WithTx(tx)
+	w, err := loadWallet(ctx, q, spaceID, in.WalletID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	p := sqlc.CreateTransactionParams{
+		SpaceID: spaceID, Type: in.Type, Title: cleanText(in.Title), Note: cleanText(in.Note),
+		Amount: in.Amount, Currency: w.Currency, WalletID: nu(w.ID),
+		OccurredAt: s.now().UTC(), CreatedByID: userID,
+	}
+	if in.OccurredAt != nil {
+		p.OccurredAt = in.OccurredAt.UTC()
+	}
+	if in.CategoryID != nil {
+		if err := checkCategory(ctx, q, spaceID, *in.CategoryID, in.Type); err != nil {
+			return uuid.Nil, err
+		}
+		p.CategoryID = nu(*in.CategoryID)
+	}
+	t, err := q.CreateTransaction(ctx, p)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("create transaction: %w", err)
+	}
+	if err := ledger.Apply(ctx, tx, t); err != nil {
+		return uuid.Nil, err
+	}
+	return t.ID, nil
 }
 
 // System keys of the transactions the backend writes itself (see sqlc transactions.system_key).

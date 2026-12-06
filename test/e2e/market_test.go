@@ -283,9 +283,9 @@ func TestAutoCryptoInvestmentLinksAndPrices(t *testing.T) {
 		assert.Equal(t, "INSTRUMENT_NOT_FOUND", errCode(t, res))
 
 		// types without automatic pricing cannot carry an instrument at all
-		assert.Equal(t, http.StatusBadRequest, e.post(clone(bbca, "instrumentId", btc)).Status, "unknown field for ID_STOCK")
-		idStock := e.must(bbca)
-		assert.Equal(t, http.StatusBadRequest, e.patch(idStock.ID, map[string]any{"instrumentId": btc}).Status)
+		assert.Equal(t, http.StatusBadRequest, e.post(clone(fundManual, "instrumentId", btc)).Status, "unknown field for MUTUAL_FUND")
+		fund := e.must(fundManual)
+		assert.Equal(t, http.StatusBadRequest, e.patch(fund.ID, map[string]any{"instrumentId": btc}).Status)
 	})
 
 	t.Run("a coin that disappears from AUTO use no longer refreshes", func(t *testing.T) {
@@ -498,8 +498,8 @@ func TestRefreshPriceEndpoint(t *testing.T) {
 		require.Equal(t, http.StatusUnprocessableEntity, res.Status)
 		assert.Equal(t, "PRICE_MODE_NOT_AUTO", errCode(t, res))
 
-		stock := e.must(bbca)
-		res = refresh(stock.ID)
+		fund := e.must(fundManual)
+		res = refresh(fund.ID)
 		require.Equal(t, http.StatusUnprocessableEntity, res.Status)
 		assert.Equal(t, "AUTO_PRICE_NOT_SUPPORTED", errCode(t, res))
 

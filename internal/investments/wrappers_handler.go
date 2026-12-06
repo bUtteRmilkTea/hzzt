@@ -2,11 +2,10 @@ package investments
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/JonathanRainee/hzzt/internal/auth"
@@ -17,10 +16,12 @@ import (
 	"github.com/JonathanRainee/hzzt/internal/spaces"
 )
 
-// WrapperAllocationDTO is one wrapper's planned and actual share of its asset type.
+// WrapperAllocationDTO is one account's planned and actual share of its asset type.
 type WrapperAllocationDTO struct {
 	AssetType string `json:"assetType" enums:"CRYPTO,ID_STOCK,US_STOCK,MUTUAL_FUND,GLOBAL_ETF"`
-	// Wrapper is the display name; null for the unassigned group.
+	// AccountID is null for the unassigned group.
+	AccountID *uuid.UUID `json:"accountId" swaggertype:"string"`
+	// Wrapper is the account's display name; null for the unassigned group.
 	Wrapper *string `json:"wrapper" example:"Binance"`
 	Label   string  `json:"label" example:"Binance"`
 	Key     string  `json:"key" example:"binance"`
@@ -66,7 +67,7 @@ type SetTargetRequest struct {
 }
 
 func toWrapperAllocationDTO(w WrapperAlloc) WrapperAllocationDTO {
-	return WrapperAllocationDTO{AssetType: w.AssetType, Wrapper: w.Wrapper, Label: w.Label, Key: w.Key,
+	return WrapperAllocationDTO{AssetType: w.AssetType, AccountID: w.AccountID, Wrapper: w.Wrapper, Label: w.Label, Key: w.Key,
 		TargetPct: money.PctPtr(w.TargetPct), ActualPct: money.PctPtr(w.ActualPct), DriftPct: money.PctPtr(w.DriftPct)}
 }
 
@@ -112,23 +113,23 @@ func (h *Handler) wrappers(w http.ResponseWriter, r *http.Request) {
 
 // setWrapperTarget godoc
 //
-//	@Summary		Set or clear the percentage of one wrapper
-//	@Description	Edits one wrapper at a time. `wrapperKey` is the wrapper lower-cased and URL-encoded (any casing and extra whitespace is accepted; `_unassigned` is rejected). The percentages set in an asset type may add up to at most 100.00; the rest stays unallocated (422 ALLOCATION_EXCEEDS_100, with `details.assigned` by the other wrappers and `details.available`). `targetPct: null` clears the percentage. The wrapper must hold a live investment or already have a percentage (404 WRAPPER_NOT_FOUND). Any member of the space may edit; every write records who did it. The response carries the asset type's new assigned and unallocated percentage.
+//	@Summary		Set or clear the percentage of one account
+//	@Description	Edits one account's target at a time. The percentages set in an asset type may add up to at most 100.00; the rest stays unallocated (422 ALLOCATION_EXCEEDS_100, with `details.assigned` by the other accounts and `details.available`). `targetPct: null` clears the percentage. The account must exist in this space and its kind must match the asset type (404 ACCOUNT_NOT_FOUND / 422 ACCOUNT_KIND_MISMATCH). Any member of the space may edit; every write records who did it. The response carries the asset type's new assigned and unallocated percentage.
 //	@Tags			investments
 //	@Security		BearerAuth
 //	@Accept			json
 //	@Produce		json
 //	@Param			spaceId		path		string				true	"Space ID"
 //	@Param			assetType	path		string				true	"CRYPTO, ID_STOCK, US_STOCK, MUTUAL_FUND or GLOBAL_ETF"
-//	@Param			wrapperKey	path		string				true	"Wrapper, lower-cased and URL-encoded"
+//	@Param			accountId	path		string				true	"Investment account ID"
 //	@Param			body		body		SetTargetRequest	true	"Percentage"
 //	@Success		200			{object}	SetTargetResponse
 //	@Failure		400			{object}	httpx.ErrorEnvelope
-//	@Failure		404			{object}	httpx.ErrorEnvelope	"space or WRAPPER_NOT_FOUND"
-//	@Failure		422			{object}	httpx.ErrorEnvelope	"ALLOCATION_EXCEEDS_100"
-//	@Router			/spaces/{spaceId}/investments/wrappers/{assetType}/{wrapperKey} [patch]
+//	@Failure		404			{object}	httpx.ErrorEnvelope	"space or ACCOUNT_NOT_FOUND"
+//	@Failure		422			{object}	httpx.ErrorEnvelope	"ALLOCATION_EXCEEDS_100 / ACCOUNT_KIND_MISMATCH"
+//	@Router			/spaces/{spaceId}/investments/wrappers/{assetType}/{accountId} [patch]
 func (h *Handler) setWrapperTarget(w http.ResponseWriter, r *http.Request) {
-	assetType, key, err := wrapperParams(r)
+	assetType, accountID, err := wrapperParams(r)
 	var target *decimal.Decimal
 	if err == nil {
 		var in SetTargetRequest
@@ -141,7 +142,7 @@ func (h *Handler) setWrapperTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, _ := auth.UserFromContext(r.Context())
-	cat, wr, err := h.svc.SetWrapperTarget(r.Context(), spaces.SpaceIDFromContext(r.Context()), user.ID, assetType, key, target)
+	cat, wr, err := h.svc.SetWrapperTarget(r.Context(), spaces.SpaceIDFromContext(r.Context()), user.ID, accountID, assetType, target)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -149,23 +150,16 @@ func (h *Handler) setWrapperTarget(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SetTargetResponse{WrapperAllocationDTO: toWrapperAllocationDTO(wr), Category: toCategoryTotals(cat)})
 }
 
-func wrapperParams(r *http.Request) (assetType, key string, err error) {
+func wrapperParams(r *http.Request) (assetType string, accountID uuid.UUID, err error) {
 	assetType = strings.ToUpper(strings.TrimSpace(chi.URLParam(r, "assetType")))
 	if _, ok := MetaFor(assetType); !ok {
-		return "", "", apperror.Validation("Validation failed", map[string]any{"assetType": "must be one of: CRYPTO ID_STOCK US_STOCK MUTUAL_FUND GLOBAL_ETF"})
+		return "", uuid.Nil, apperror.Validation("Validation failed", map[string]any{"assetType": "must be one of: CRYPTO ID_STOCK US_STOCK MUTUAL_FUND GLOBAL_ETF"})
 	}
-	raw := chi.URLParam(r, "wrapperKey")
-	if dec, uerr := url.PathUnescape(raw); uerr == nil {
-		raw = dec
+	accountID, err = uuid.Parse(chi.URLParam(r, "accountId"))
+	if err != nil {
+		return "", uuid.Nil, errAccountNF
 	}
-	key = WrapperKey(raw)
-	switch {
-	case key == UnassignedKey:
-		return "", "", apperror.Validation("Validation failed", map[string]any{"wrapperKey": "the unassigned group cannot have a percentage"})
-	case key == "" || utf8.RuneCountInString(key) > 60:
-		return "", "", apperror.Validation("Validation failed", map[string]any{"wrapperKey": "must be 1 to 60 characters"})
-	}
-	return assetType, key, nil
+	return assetType, accountID, nil
 }
 
 // parseTarget reads targetPct: required, a decimal string or null.

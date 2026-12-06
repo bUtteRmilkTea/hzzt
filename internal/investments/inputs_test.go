@@ -48,8 +48,8 @@ func TestCreateIDStockDerivesQuantityFromLots(t *testing.T) {
 	assert.Equal(t, "BBCA", *s.Symbol)
 	assert.Equal(t, PriceModeManual, s.PriceMode)
 	assert.Equal(t, "🇮🇩", s.Icon)
-	assert.Equal(t, idStockDetails{Lots: jnp("2")}, s.Details, "the broker moves to the wrapper and is not kept in details")
-	assert.Equal(t, "Stockbit", *s.Wrapper)
+	assert.Equal(t, idStockDetails{Lots: jnp("2")}, s.Details, "the legacy broker field is superseded by accountId and not kept in details")
+	assert.Nil(t, s.AccountID, "accountId is set via the request field, not derived from details")
 
 	s, err = decodeCreate(t, `{"assetType":"ID_STOCK","name":"X","symbol":"X","details":{"lots":0}}`)
 	require.NoError(t, err)
@@ -163,7 +163,6 @@ func TestCreateValidPerType(t *testing.T) {
 
 func TestAutoPriceOnlyWhereSupported(t *testing.T) {
 	for _, body := range []string{
-		`{"assetType":"ID_STOCK","name":"BBCA","symbol":"BBCA","priceMode":"AUTO","details":{"lots":1}}`,
 		`{"assetType":"MUTUAL_FUND","name":"Fund","quantity":"1","priceMode":"AUTO","details":{"fundType":"EQUITY"}}`,
 	} {
 		_, err := decodeCreate(t, body)
@@ -172,6 +171,7 @@ func TestAutoPriceOnlyWhereSupported(t *testing.T) {
 	}
 	for _, body := range []string{
 		`{"assetType":"CRYPTO","name":"B","symbol":"BTC","quantity":"1","priceMode":"AUTO"}`,
+		`{"assetType":"ID_STOCK","name":"BBCA","symbol":"BBCA","priceMode":"AUTO","details":{"lots":1}}`,
 		`{"assetType":"US_STOCK","name":"A","symbol":"A","quantity":"1","priceMode":"AUTO","details":{"exchange":"NYSE"}}`,
 		`{"assetType":"GLOBAL_ETF","name":"V","symbol":"V","quantity":"1","priceMode":"AUTO","details":{"exchange":"NYSE"}}`,
 	} {
@@ -300,9 +300,13 @@ func TestPatch(t *testing.T) {
 		assert.Nil(t, s.Details.(cryptoDetails).StakedQuantity)
 	})
 	t.Run("auto price rules apply on update too", func(t *testing.T) {
-		_, err := patch(t, `{"priceMode":"AUTO"}`).apply(bbca, "IDR")
+		s, err := patch(t, `{"priceMode":"AUTO"}`).apply(bbca, "IDR")
+		require.NoError(t, err)
+		assert.Equal(t, PriceModeAuto, s.PriceMode)
+		fund := rowFor(t, `{"assetType":"MUTUAL_FUND","name":"Fund","quantity":"1","manualPrice":"1000","details":{"fundType":"EQUITY"}}`)
+		_, err = patch(t, `{"priceMode":"AUTO"}`).apply(fund, "IDR")
 		assert.Equal(t, CodeAutoPriceNotSupported, codeOf(t, err))
-		s, err := patch(t, `{"priceMode":"AUTO"}`).apply(btc, "IDR")
+		s, err = patch(t, `{"priceMode":"AUTO"}`).apply(btc, "IDR")
 		require.NoError(t, err)
 		assert.Equal(t, PriceModeAuto, s.PriceMode)
 	})

@@ -71,7 +71,7 @@ WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL;
 
 -- name: AutoPricedByProvider :many
 -- Distinct instruments of live AUTO investments for one provider (any kind).
-SELECT DISTINCT i.id, i.external_id, i.symbol
+SELECT DISTINCT i.id, i.external_id, i.symbol, i.currency
 FROM investments inv
 JOIN market_instruments i ON i.id = inv.instrument_id
 WHERE inv.deleted_at IS NULL AND inv.price_mode = 'AUTO' AND i.provider = $1 AND i.active

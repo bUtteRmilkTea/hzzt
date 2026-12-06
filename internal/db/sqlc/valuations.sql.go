@@ -28,7 +28,7 @@ func (q *Queries) DeleteValuation(ctx context.Context, arg DeleteValuationParams
 }
 
 const getValuation = `-- name: GetValuation :one
-SELECT id, investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, created_at FROM investment_valuations WHERE id = $1 AND investment_id = $2
+SELECT id, investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, created_at, entry_mode, pnl_input FROM investment_valuations WHERE id = $1 AND investment_id = $2
 `
 
 type GetValuationParams struct {
@@ -50,12 +50,14 @@ func (q *Queries) GetValuation(ctx context.Context, arg GetValuationParams) (Inv
 		&i.Note,
 		&i.CreatedByID,
 		&i.CreatedAt,
+		&i.EntryMode,
+		&i.PnlInput,
 	)
 	return i, err
 }
 
 const getValuationByDate = `-- name: GetValuationByDate :one
-SELECT id, investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, created_at FROM investment_valuations WHERE investment_id = $1 AND as_of = $2
+SELECT id, investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, created_at, entry_mode, pnl_input FROM investment_valuations WHERE investment_id = $1 AND as_of = $2
 `
 
 type GetValuationByDateParams struct {
@@ -77,12 +79,14 @@ func (q *Queries) GetValuationByDate(ctx context.Context, arg GetValuationByDate
 		&i.Note,
 		&i.CreatedByID,
 		&i.CreatedAt,
+		&i.EntryMode,
+		&i.PnlInput,
 	)
 	return i, err
 }
 
 const listValuations = `-- name: ListValuations :many
-SELECT id, investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, created_at FROM investment_valuations WHERE investment_id = $1 ORDER BY as_of DESC, created_at DESC
+SELECT id, investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, created_at, entry_mode, pnl_input FROM investment_valuations WHERE investment_id = $1 ORDER BY as_of DESC, created_at DESC
 `
 
 func (q *Queries) ListValuations(ctx context.Context, investmentID uuid.UUID) ([]InvestmentValuation, error) {
@@ -105,6 +109,8 @@ func (q *Queries) ListValuations(ctx context.Context, investmentID uuid.UUID) ([
 			&i.Note,
 			&i.CreatedByID,
 			&i.CreatedAt,
+			&i.EntryMode,
+			&i.PnlInput,
 		); err != nil {
 			return nil, err
 		}
@@ -139,37 +145,42 @@ func (q *Queries) UpdateInvestmentNav(ctx context.Context, arg UpdateInvestmentN
 }
 
 const upsertValuation = `-- name: UpsertValuation :one
-INSERT INTO investment_valuations (investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id)
-VALUES ($1, $2, $3, $4, $5, $6, $8, $7)
+INSERT INTO investment_valuations (investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, entry_mode, pnl_input)
+VALUES ($1, $2, $3, $4, $5, $6, $9, $7, $8, $10)
 ON CONFLICT (investment_id, as_of) DO UPDATE SET
     nav = EXCLUDED.nav, quantity = EXCLUDED.quantity, cost_basis = EXCLUDED.cost_basis, value = EXCLUDED.value,
-    note = EXCLUDED.note, created_by_id = EXCLUDED.created_by_id, created_at = now()
-RETURNING id, investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, created_at, (xmax = 0) AS inserted
+    note = EXCLUDED.note, created_by_id = EXCLUDED.created_by_id, entry_mode = EXCLUDED.entry_mode,
+    pnl_input = EXCLUDED.pnl_input, created_at = now()
+RETURNING id, investment_id, as_of, nav, quantity, cost_basis, value, note, created_by_id, created_at, entry_mode, pnl_input, (xmax = 0) AS inserted
 `
 
 type UpsertValuationParams struct {
-	InvestmentID uuid.UUID       `json:"investment_id"`
-	AsOf         time.Time       `json:"as_of"`
-	Nav          decimal.Decimal `json:"nav"`
-	Quantity     decimal.Decimal `json:"quantity"`
-	CostBasis    decimal.Decimal `json:"cost_basis"`
-	Value        decimal.Decimal `json:"value"`
-	CreatedByID  uuid.UUID       `json:"created_by_id"`
-	Note         *string         `json:"note"`
+	InvestmentID uuid.UUID           `json:"investment_id"`
+	AsOf         time.Time           `json:"as_of"`
+	Nav          decimal.Decimal     `json:"nav"`
+	Quantity     decimal.Decimal     `json:"quantity"`
+	CostBasis    decimal.Decimal     `json:"cost_basis"`
+	Value        decimal.Decimal     `json:"value"`
+	CreatedByID  uuid.UUID           `json:"created_by_id"`
+	EntryMode    string              `json:"entry_mode"`
+	Note         *string             `json:"note"`
+	PnlInput     decimal.NullDecimal `json:"pnl_input"`
 }
 
 type UpsertValuationRow struct {
-	ID           uuid.UUID       `json:"id"`
-	InvestmentID uuid.UUID       `json:"investment_id"`
-	AsOf         time.Time       `json:"as_of"`
-	Nav          decimal.Decimal `json:"nav"`
-	Quantity     decimal.Decimal `json:"quantity"`
-	CostBasis    decimal.Decimal `json:"cost_basis"`
-	Value        decimal.Decimal `json:"value"`
-	Note         *string         `json:"note"`
-	CreatedByID  uuid.UUID       `json:"created_by_id"`
-	CreatedAt    time.Time       `json:"created_at"`
-	Inserted     bool            `json:"inserted"`
+	ID           uuid.UUID           `json:"id"`
+	InvestmentID uuid.UUID           `json:"investment_id"`
+	AsOf         time.Time           `json:"as_of"`
+	Nav          decimal.Decimal     `json:"nav"`
+	Quantity     decimal.Decimal     `json:"quantity"`
+	CostBasis    decimal.Decimal     `json:"cost_basis"`
+	Value        decimal.Decimal     `json:"value"`
+	Note         *string             `json:"note"`
+	CreatedByID  uuid.UUID           `json:"created_by_id"`
+	CreatedAt    time.Time           `json:"created_at"`
+	EntryMode    string              `json:"entry_mode"`
+	PnlInput     decimal.NullDecimal `json:"pnl_input"`
+	Inserted     bool                `json:"inserted"`
 }
 
 func (q *Queries) UpsertValuation(ctx context.Context, arg UpsertValuationParams) (UpsertValuationRow, error) {
@@ -181,7 +192,9 @@ func (q *Queries) UpsertValuation(ctx context.Context, arg UpsertValuationParams
 		arg.CostBasis,
 		arg.Value,
 		arg.CreatedByID,
+		arg.EntryMode,
 		arg.Note,
+		arg.PnlInput,
 	)
 	var i UpsertValuationRow
 	err := row.Scan(
@@ -195,6 +208,8 @@ func (q *Queries) UpsertValuation(ctx context.Context, arg UpsertValuationParams
 		&i.Note,
 		&i.CreatedByID,
 		&i.CreatedAt,
+		&i.EntryMode,
+		&i.PnlInput,
 		&i.Inserted,
 	)
 	return i, err

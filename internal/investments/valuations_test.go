@@ -56,3 +56,37 @@ func TestBuildRowsPnlAndChangeExcludeThePositionChange(t *testing.T) {
 	assert.False(t, rows[2].HasChange)
 	assert.Nil(t, rows[2].PnLPct, "cost 0")
 }
+
+func TestParsePnL(t *testing.T) {
+	for in, want := range map[string]string{"250": "250", "-250": "-250", "+1,250,000.50": "1250000.5", "-1,000": "-1000", " - 5 ": "-5", "0": "0"} {
+		got, err := parsePnL(in)
+		require.NoError(t, err, in)
+		assert.True(t, d(want).Equal(got), "%s -> %s", in, got)
+	}
+	for _, in := range []string{"", "-", "abc", "1,5", "--5", "1e3"} {
+		if v, err := parsePnL(in); err == nil {
+			t.Errorf("%q should fail, got %s", in, v)
+		}
+	}
+}
+
+func TestResolvePnL(t *testing.T) {
+	nav, value, err := resolvePnL(d("10"), d("1000"), d("250"))
+	require.NoError(t, err)
+	assert.True(t, d("1250").Equal(value))
+	assert.True(t, d("125").Equal(nav))
+
+	nav, value, err = resolvePnL(d("3"), d("1000"), d("0"))
+	require.NoError(t, err)
+	assert.True(t, d("1000").Equal(value), "the value is exact, not quantity x rounded nav")
+	assert.Equal(t, "333.33333333", nav.String())
+
+	_, value, err = resolvePnL(d("10"), d("1000"), d("-1000"))
+	require.NoError(t, err)
+	assert.True(t, value.IsZero(), "losing the whole cost is allowed")
+
+	_, _, err = resolvePnL(d("10"), d("1000"), d("-1000.01"))
+	assert.ErrorContains(t, err, "larger than the cost")
+	_, _, err = resolvePnL(d("0"), d("0"), d("5"))
+	assert.ErrorContains(t, err, "no units")
+}

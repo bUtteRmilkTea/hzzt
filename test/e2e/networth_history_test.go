@@ -295,3 +295,77 @@ func TestHistoryContributionsVersusMarketChange(t *testing.T) {
 		assert.True(t, dec("5").Equal(dec(*h.PerformancePct)), *h.PerformancePct)
 	})
 }
+
+type recapBody struct {
+	Currency   string `json:"currency"`
+	FirstMonth string `json:"firstMonth"`
+	Months     []struct {
+		Month        string  `json:"month"`
+		AsOf         string  `json:"asOf"`
+		NetWorth     string  `json:"netWorth"`
+		ChangeAmount *string `json:"changeAmount"`
+		ChangePct    *string `json:"changePct"`
+		Cash         string  `json:"cash"`
+		Live         bool    `json:"live"`
+	} `json:"months"`
+}
+
+func (s *TestServer) recap(u session, sid, query string) recapBody {
+	s.t.Helper()
+	res := s.Get("/api/v1/spaces/"+sid+"/net-worth/recap"+query, bearer(u.AccessToken))
+	require.Equal(s.t, http.StatusOK, res.Status, string(res.Body))
+	var r recapBody
+	res.JSON(s.t, &r)
+	return r
+}
+
+func TestRecapIsMonthEndSnapshotsPlusLiveMonth(t *testing.T) {
+	s := NewTestServer(t)
+	s.Clock.Set(time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC))
+	w := newWorld(t, s) // live net worth 1500 USD
+	s.seedSnapshot(w.sid, "2026-08-31", "USD", "1000")
+	s.seedSnapshot(w.sid, "2026-09-15", "USD", "9999") // not the month-end
+	s.seedSnapshot(w.sid, "2026-09-30", "USD", "1100.00")
+	s.seedSnapshot(w.sid, "2026-10-31", "EUR", "5")  // another base currency: skipped
+	s.seedSnapshot(w.sid, "2026-11-17", "USD", "1")  // the current month is the live point
+	s.seedSnapshot(w.sid, "2025-01-31", "USD", "42") // outside the default 12 months
+
+	r := s.recap(w.u, w.sid, "")
+	assert.Equal(t, "USD", r.Currency)
+	require.Len(t, r.Months, 3)
+	assert.Equal(t, "2026-11", r.Months[0].Month)
+	assert.True(t, r.Months[0].Live)
+	assert.Equal(t, "2026-11-18", r.Months[0].AsOf)
+	assert.Equal(t, "1500.00", r.Months[0].NetWorth)
+	assert.Equal(t, "2026-09", r.Months[1].Month)
+	assert.Equal(t, "1100.00", r.Months[1].NetWorth)
+	require.NotNil(t, r.Months[1].ChangeAmount)
+	assert.Equal(t, "100.00", *r.Months[1].ChangeAmount)
+	assert.Equal(t, "2026-08", r.Months[2].Month)
+	assert.Nil(t, r.Months[2].ChangeAmount)
+	assert.Equal(t, "2026-08", r.FirstMonth)
+
+	assert.Len(t, s.recap(w.u, w.sid, "?months=1").Months, 1)
+}
+
+func TestRecapOfANewSpaceIsTheLiveMonth(t *testing.T) {
+	s := NewTestServer(t)
+	s.Clock.Set(time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC))
+	w := newWorld(t, s)
+	r := s.recap(w.u, w.sid, "")
+	require.Len(t, r.Months, 1)
+	assert.True(t, r.Months[0].Live)
+	assert.Nil(t, r.Months[0].ChangeAmount)
+}
+
+func TestRecapValidatesMonthsAndIsSpaceScoped(t *testing.T) {
+	s := NewTestServer(t)
+	w := newWorld(t, s)
+	for _, q := range []string{"?months=0", "?months=61", "?months=-1", "?months=abc"} {
+		res := s.Get("/api/v1/spaces/"+w.sid+"/net-worth/recap"+q, bearer(w.u.AccessToken))
+		assert.Equal(t, http.StatusBadRequest, res.Status, q)
+	}
+	url := "/api/v1/spaces/" + w.sid + "/net-worth/recap"
+	assert.Equal(t, http.StatusUnauthorized, s.Get(url).Status)
+	expectCrossSpace404(t, s, s.register("outsider@example.com"), http.MethodGet, url, nil)
+}

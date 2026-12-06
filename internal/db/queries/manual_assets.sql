@@ -1,7 +1,8 @@
 -- name: CreateManualAsset :one
-INSERT INTO manual_assets (space_id, kind, name, icon, currency, current_value, counterparty_name, due_date,
+INSERT INTO manual_assets (space_id, kind, name, icon, currency, current_value, cost_basis, counterparty_name, due_date,
                            note, created_by_id)
-VALUES ($1, $2, $3, $4, $5, $6, sqlc.narg('counterparty_name'), sqlc.narg('due_date'),
+-- a fixed asset starts at a gain of 0: it cost what it is worth when it is added
+VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $2::text = 'FIXED_ASSET' THEN $6::numeric ELSE 0 END, sqlc.narg('counterparty_name'), sqlc.narg('due_date'),
         sqlc.narg('note'), $7)
 RETURNING *;
 
@@ -38,8 +39,8 @@ UPDATE manual_assets SET current_value = $2, updated_at = now() WHERE id = $1;
 UPDATE manual_assets SET deleted_at = now(), updated_at = now() WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL;
 
 -- name: InsertValueChange :exec
-INSERT INTO manual_asset_value_changes (asset_id, previous_value, new_value, reason, transaction_id)
-VALUES ($1, $2, $3, $4, sqlc.narg('transaction_id'));
+INSERT INTO manual_asset_value_changes (asset_id, previous_value, new_value, reason, transaction_id, asset_transaction_id)
+VALUES ($1, $2, $3, $4, sqlc.narg('transaction_id'), sqlc.narg('asset_transaction_id'));
 
 -- name: ListValueChanges :many
 SELECT * FROM manual_asset_value_changes WHERE asset_id = $1 ORDER BY changed_at DESC, id DESC;
@@ -55,3 +56,31 @@ DELETE FROM manual_asset_value_changes WHERE id = $1 AND asset_id = $2;
 
 -- name: ManualAssetHasSettlements :one
 SELECT EXISTS (SELECT 1 FROM transactions WHERE manual_asset_id = $1);
+
+-- name: SetManualAssetValueAndCost :exec
+UPDATE manual_assets SET current_value = $2, cost_basis = $3, updated_at = now() WHERE id = $1;
+
+-- name: InsertAssetTransaction :one
+INSERT INTO manual_asset_transactions (asset_id, kind, occurred_on, amount, value_sold, cost_removed, realized_gain, note, created_by_id)
+VALUES ($1, $2, $3, $4, sqlc.narg('value_sold'), sqlc.narg('cost_removed'), sqlc.narg('realized_gain'), sqlc.narg('note'), $5)
+RETURNING *;
+
+-- name: ListAssetTransactions :many
+SELECT * FROM manual_asset_transactions WHERE asset_id = $1 ORDER BY occurred_on DESC, created_at DESC, id DESC;
+
+-- name: GetAssetTransaction :one
+SELECT * FROM manual_asset_transactions WHERE id = $1 AND asset_id = $2;
+
+-- name: DeleteAssetTransaction :exec
+DELETE FROM manual_asset_transactions WHERE id = $1 AND asset_id = $2;
+
+-- name: DeleteValueChangeOfAssetTransaction :exec
+DELETE FROM manual_asset_value_changes WHERE asset_transaction_id = $1 AND asset_id = $2;
+
+-- name: SumRealizedGains :many
+-- The realised gain of the sales of each fixed asset of a space (assets without a sale are absent).
+SELECT t.asset_id, sum(t.realized_gain)::numeric AS realized_gain
+FROM manual_asset_transactions t
+JOIN manual_assets a ON a.id = t.asset_id
+WHERE a.space_id = $1 AND a.deleted_at IS NULL AND t.kind = 'SELL'
+GROUP BY t.asset_id;

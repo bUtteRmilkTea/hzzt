@@ -189,12 +189,13 @@ func TestNewStrategySelectsByMode(t *testing.T) {
 func TestProviderKindMapping(t *testing.T) {
 	for at, want := range map[string][2]string{
 		"CRYPTO": {ProviderCMC, KindCrypto}, "US_STOCK": {ProviderMassive, KindStock}, "GLOBAL_ETF": {ProviderMassive, KindETF},
+		"ID_STOCK": {ProviderMarketstack, KindStock},
 	} {
 		p, k, ok := providerKind(at)
 		require.True(t, ok, at)
 		assert.Equal(t, want, [2]string{p, k}, at)
 	}
-	for _, at := range []string{"ID_STOCK", "MUTUAL_FUND", "BOND"} {
+	for _, at := range []string{"MUTUAL_FUND", "BOND"} {
 		_, _, ok := providerKind(at)
 		assert.False(t, ok, at)
 	}

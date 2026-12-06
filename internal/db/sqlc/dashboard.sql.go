@@ -121,6 +121,13 @@ SELECT 'DISPOSAL'::text, a.current_value, a.currency, a.deleted_at
 FROM manual_assets a
 WHERE a.space_id = $1 AND a.kind = 'FIXED_ASSET' AND a.deleted_at IS NOT NULL
   AND a.deleted_at >= $2 AND a.deleted_at <= $3
+UNION ALL
+SELECT CASE t.kind WHEN 'BUY' THEN 'PURCHASE' ELSE 'DISPOSAL' END::text, CASE t.kind WHEN 'BUY' THEN t.amount ELSE t.value_sold END,
+       a.currency, t.created_at
+FROM manual_asset_transactions t
+JOIN manual_assets a ON a.id = t.asset_id
+WHERE a.space_id = $1 AND a.kind = 'FIXED_ASSET' AND a.deleted_at IS NULL
+  AND t.created_at >= $2 AND t.created_at <= $3
 ORDER BY 4
 `
 
@@ -137,7 +144,8 @@ type ListFixedAssetFlowsRow struct {
 	At       time.Time       `json:"at"`
 }
 
-// Fixed assets bought (first value row, from 0) and disposed of (deleted) in a window.
+// Fixed assets bought (first value row, from 0; or a BUY transaction) and disposed of (deleted; or a SELL transaction, for the
+// value that left) in a window.
 func (q *Queries) ListFixedAssetFlows(ctx context.Context, arg ListFixedAssetFlowsParams) ([]ListFixedAssetFlowsRow, error) {
 	rows, err := q.db.Query(ctx, listFixedAssetFlows, arg.SpaceID, arg.FromTs, arg.ToTs)
 	if err != nil {

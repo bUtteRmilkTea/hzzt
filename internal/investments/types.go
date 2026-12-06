@@ -14,6 +14,27 @@ const (
 	TypeGlobalETF  = "GLOBAL_ETF"
 )
 
+// Account kinds (P18): the family of asset types an investment_accounts row may hold.
+const (
+	KindSecurities = "SECURITIES" // ID_STOCK, US_STOCK
+	KindExchange   = "EXCHANGE"   // CRYPTO
+	KindFunds      = "FUNDS"      // MUTUAL_FUND, GLOBAL_ETF
+)
+
+// KindForAssetType is the account kind an asset type belongs to.
+func KindForAssetType(assetType string) (string, bool) {
+	switch assetType {
+	case TypeIDStock, TypeUSStock:
+		return KindSecurities, true
+	case TypeCrypto:
+		return KindExchange, true
+	case TypeMutualFund, TypeGlobalETF:
+		return KindFunds, true
+	default:
+		return "", false
+	}
+}
+
 // Price modes.
 const (
 	PriceModeAuto   = "AUTO"
@@ -108,7 +129,7 @@ var Metas = []TypeMeta{
 		},
 	},
 	{
-		AssetType: TypeIDStock, Label: "Indonesian stock", QuoteCurrency: sp("IDR"), SupportsAutoPrice: false,
+		AssetType: TypeIDStock, Label: "Indonesian stock", QuoteCurrency: sp("IDR"), SupportsAutoPrice: true,
 		QuantityMode: QuantityLots, QuantityScale: 0, LotSize: ip(LotSize), SymbolRequired: true, DefaultIcon: "🇮🇩",
 		DetailFields: []FieldMeta{
 			{Name: "lots", Label: "Lots (up to 1 decimal)", Kind: "DECIMAL", Required: true},

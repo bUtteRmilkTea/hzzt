@@ -58,7 +58,7 @@ type investmentBody struct {
 		Base     *string `json:"base"`
 		Sells    int     `json:"sells"`
 	} `json:"realizedPl"`
-	Wrapper      *string       `json:"wrapper"`
+	AccountID    *string       `json:"accountId"`
 	InstrumentID *string       `json:"instrumentId"`
 	IsShared     bool          `json:"isShared"`
 	Valuation    valuationBody `json:"valuation"`
@@ -134,7 +134,8 @@ func (e *invEnv) setSpace(body map[string]any) {
 var (
 	bbca = map[string]any{"assetType": "ID_STOCK", "name": "Bank Central Asia", "symbol": "bbca",
 		"avgBuyPrice": "9200", "manualPrice": "9500", "fees": "5000", "details": map[string]any{"broker": "Stockbit", "lots": 2}}
-	aapl = map[string]any{"assetType": "US_STOCK", "name": "Apple", "symbol": "AAPL", "quantity": "10",
+	fundManual = map[string]any{"assetType": "MUTUAL_FUND", "name": "Fund", "quantity": "1", "manualPrice": "1000", "details": map[string]any{"fundType": "EQUITY"}}
+	aapl       = map[string]any{"assetType": "US_STOCK", "name": "Apple", "symbol": "AAPL", "quantity": "10",
 		"avgBuyPrice": "100", "manualPrice": "110", "details": map[string]any{"exchange": "NASDAQ", "platform": "IBKR"}}
 )
 
@@ -185,7 +186,7 @@ func TestInvestmentTypesEndpoint(t *testing.T) {
 	assert.True(t, crypto.SupportsAutoPrice)
 	idStock := metas[by["ID_STOCK"]]
 	assert.Equal(t, "IDR", *idStock.QuoteCurrency)
-	assert.False(t, idStock.SupportsAutoPrice, "D-04: no automatic prices for Indonesian stocks")
+	assert.True(t, idStock.SupportsAutoPrice, "Indonesian stocks are priced by Marketstack")
 	assert.Equal(t, "LOTS", idStock.QuantityMode)
 	assert.Equal(t, 100, *idStock.LotSize)
 	assert.True(t, metas[by["US_STOCK"]].SupportsAutoPrice)
@@ -217,7 +218,7 @@ func TestCreateEachInvestmentType(t *testing.T) {
 		assert.Equal(t, "BBCA", *got.Symbol)
 		assert.Equal(t, "MANUAL", got.PriceMode)
 		assert.EqualValues(t, 2, got.Details["lots"])
-		assert.Equal(t, "Stockbit", *got.Wrapper, "the old details.broker becomes the wrapper")
+		assert.Nil(t, got.AccountID, "the legacy details.broker field is superseded by accountId; it never derives anything")
 		assert.NotContains(t, got.Details, "broker")
 		assert.False(t, got.IsShared)
 		assert.Nil(t, got.InstrumentID)
@@ -289,7 +290,7 @@ func TestCreateEachInvestmentType(t *testing.T) {
 		assert.NotNil(t, got.Valuation.PriceAsOf)
 		assert.NotNil(t, got.InstrumentID)
 
-		for _, body := range []map[string]any{clone(bbca, "priceMode", "AUTO"),
+		for _, body := range []map[string]any{
 			{"assetType": "MUTUAL_FUND", "name": "F", "quantity": "1", "priceMode": "AUTO", "details": map[string]any{"fundType": "EQUITY"}}} {
 			res := e.post(body)
 			require.Equal(t, http.StatusUnprocessableEntity, res.Status, string(res.Body))
@@ -447,7 +448,7 @@ func TestInvestmentUpdateAndDelete(t *testing.T) {
 		var got investmentBody
 		res.JSON(t, &got)
 		assert.True(t, dec("500").Equal(dec(got.Quantity)))
-		assert.Equal(t, "IPOT", *got.Wrapper)
+		assert.Nil(t, got.AccountID, "the legacy details.broker field is superseded by accountId; it never derives anything")
 		assert.NotContains(t, got.Details, "broker")
 		// quantity itself cannot be set for lot-based types
 		assert.Equal(t, http.StatusBadRequest, e.patch(stock.ID, map[string]any{"quantity": "100"}).Status)
@@ -460,7 +461,7 @@ func TestInvestmentUpdateAndDelete(t *testing.T) {
 	})
 
 	t.Run("type rules still apply on update", func(t *testing.T) {
-		res := e.patch(stock.ID, map[string]any{"priceMode": "AUTO"})
+		res := e.patch(e.must(fundManual).ID, map[string]any{"priceMode": "AUTO"})
 		require.Equal(t, http.StatusUnprocessableEntity, res.Status)
 		assert.Equal(t, "AUTO_PRICE_NOT_SUPPORTED", errCode(t, res))
 		eth := e.must(map[string]any{"assetType": "CRYPTO", "name": "ETH", "symbol": "ETH", "quantity": "2"})

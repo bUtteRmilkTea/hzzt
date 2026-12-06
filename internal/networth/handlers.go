@@ -3,12 +3,14 @@ package networth
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/JonathanRainee/hzzt/internal/auth"
 	"github.com/JonathanRainee/hzzt/internal/currency"
+	"github.com/JonathanRainee/hzzt/internal/platform/apperror"
 	"github.com/JonathanRainee/hzzt/internal/platform/httpx"
 	"github.com/JonathanRainee/hzzt/internal/platform/money"
 	"github.com/JonathanRainee/hzzt/internal/spaces"
@@ -33,6 +35,7 @@ func (h *Handler) Mount(r chi.Router) {
 		r.Use(h.auth.Middleware, h.spaces.Middleware)
 		r.Get("/spaces/{spaceId}/net-worth/summary", h.summary)
 		r.Get("/spaces/{spaceId}/net-worth/history", h.history)
+		r.Get("/spaces/{spaceId}/net-worth/recap", h.recap)
 		r.Get("/spaces/{spaceId}/assets/summary", h.assetSummary)
 	})
 }
@@ -222,4 +225,78 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// MonthDTO is one month of the recap.
+type MonthDTO struct {
+	Month string `json:"month" example:"2026-10"`
+	// AsOf is the date the month stands for: its last snapshot (or today, for the current month).
+	AsOf     string       `json:"asOf" example:"2026-10-31"`
+	NetWorth money.Amount `json:"netWorth" swaggertype:"string"`
+	// ChangeAmount and ChangePct compare with the previous month that has data; null for the first month
+	// (changePct is also null when the previous net worth is 0).
+	ChangeAmount *money.Amount `json:"changeAmount" swaggertype:"string"`
+	ChangePct    *money.Pct    `json:"changePct" swaggertype:"string"`
+	Cash         money.Amount  `json:"cash" swaggertype:"string"`
+	Investments  money.Amount  `json:"investments" swaggertype:"string"`
+	FixedAssets  money.Amount  `json:"fixedAssets" swaggertype:"string"`
+	Receivables  money.Amount  `json:"receivables" swaggertype:"string"`
+	Liabilities  money.Amount  `json:"liabilities" swaggertype:"string"`
+	// Assets is everything owned (debt not subtracted).
+	Assets money.Amount `json:"assets" swaggertype:"string"`
+	Live   bool         `json:"live,omitempty"` // the current month, computed now
+}
+
+// RecapDTO is the monthly net-worth recap of a space.
+type RecapDTO struct {
+	Currency string `json:"currency" example:"USD"`
+	// FirstMonth is the oldest month listed (history only exists from the first daily snapshot); "" when empty.
+	FirstMonth string     `json:"firstMonth" example:"2026-03"`
+	Months     []MonthDTO `json:"months"`
+}
+
+// recap godoc
+//
+//	@Summary		Monthly net-worth recap
+//	@Description	One row per calendar month (UTC), newest first: the month's last stored snapshot in the space's current base currency (snapshots in another currency are skipped), and for the current month the live value (`live: true`). Each row has the net worth, the change from the previous listed month (`changeAmount`, `changePct`, null for the oldest month) and the components `cash`, `investments`, `fixedAssets`, `receivables`, `liabilities`, `assets`. Months without any snapshot are not listed; history only starts at the first daily snapshot of the space.
+//	@Tags			net-worth
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			spaceId	path		string	true	"Space ID"
+//	@Param			months	query		int		false	"How many months, 1 to 60 (default 12)"
+//	@Success		200		{object}	RecapDTO
+//	@Failure		400		{object}	httpx.ErrorEnvelope
+//	@Failure		404		{object}	httpx.ErrorEnvelope
+//	@Router			/spaces/{spaceId}/net-worth/recap [get]
+func (h *Handler) recap(w http.ResponseWriter, r *http.Request) {
+	months := 0
+	if v := r.URL.Query().Get("months"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			httpx.WriteError(w, r, apperror.Validation("Validation failed", map[string]any{"months": "must be a whole number between 1 and 60"}))
+			return
+		}
+		months = n
+		if months == 0 {
+			months = -1 // an explicit 0 is invalid, not "default"
+		}
+	}
+	res, err := h.svc.Recap(r.Context(), spaces.SpaceIDFromContext(r.Context()), months)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	cur := res.Currency
+	out := RecapDTO{Currency: cur, FirstMonth: res.FirstMonth, Months: make([]MonthDTO, 0, len(res.Months))}
+	for _, m := range res.Months {
+		out.Months = append(out.Months, MonthDTO{
+			Month: m.Month, AsOf: m.Date, NetWorth: money.NewAmount(m.NetWorth, cur),
+			ChangeAmount: money.AmountPtr(m.ChangeAmount, cur), ChangePct: money.PctPtr(m.ChangePct),
+			Cash: money.NewAmount(m.Cash, cur), Investments: money.NewAmount(m.Investments, cur),
+			FixedAssets: money.NewAmount(m.FixedAssets, cur), Receivables: money.NewAmount(m.Receivables, cur),
+			Liabilities: money.NewAmount(m.Liabilities, cur), Assets: money.NewAmount(m.Assets, cur), Live: m.Live,
+		})
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(out)
 }

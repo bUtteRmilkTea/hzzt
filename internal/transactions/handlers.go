@@ -88,7 +88,7 @@ type TransactionDTO struct {
 	Direction *string   `json:"direction,omitempty" enums:"IN,OUT"`
 	// SystemKey is set on transactions the backend wrote itself, so the client can localize the
 	// title: OPENING_BALANCE, BALANCE_TOP_UP, BALANCE_ADJUSTMENT. Null for user transactions.
-	SystemKey *string         `json:"systemKey" enums:"OPENING_BALANCE,BALANCE_TOP_UP,BALANCE_ADJUSTMENT"`
+	SystemKey *string         `json:"systemKey" enums:"OPENING_BALANCE,BALANCE_TOP_UP,BALANCE_ADJUSTMENT,RECEIVABLE_LENT"`
 	Title     *string         `json:"title"`
 	Note      *string         `json:"note"`
 	Amount    decimal.Decimal `json:"amount" swaggertype:"string" example:"50000"`

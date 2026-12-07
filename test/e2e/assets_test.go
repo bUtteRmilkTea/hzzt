@@ -23,6 +23,9 @@ type assetBody struct {
 	CounterpartyName *string `json:"counterpartyName"`
 	DueDate          *string `json:"dueDate"`
 	Note             *string `json:"note"`
+	LentFrom         *struct {
+		ID, Name string
+	} `json:"lentFrom"`
 	History          []struct {
 		ID            string  `json:"id"`
 		CanRevert     bool    `json:"canRevert"`
@@ -64,8 +67,34 @@ func (e *assetEnv) post(body map[string]any) Response {
 	return e.s.Do(http.MethodPost, assetURL(e.sid), body, bearer(e.u.AccessToken))
 }
 
+// lendWallet funds a fresh wallet with exactly the amount (in the asset's currency) so lending it leaves 0.
+func (e *assetEnv) lendWallet(body map[string]any) string {
+	e.s.t.Helper()
+	cur, _ := body["currency"].(string)
+	if cur == "" {
+		cur = "USD"
+	}
+	w := wal("Lend " + uuid.NewString()[:8])
+	w["currency"], w["initialBalance"] = cur, body["currentValue"]
+	return e.s.newWallet(e.u, e.sid, w).ID
+}
+
+// mustWithoutWallet creates a receivable, then force-deletes the wallet it was lent from, so the
+// fixture keeps its wallet list (tests about FX warnings and per-wallet cash).
+func (e *assetEnv) mustWithoutWallet(body map[string]any) assetBody {
+	e.s.t.Helper()
+	body["walletId"] = e.lendWallet(body)
+	a := e.must(body)
+	res := e.s.Do(http.MethodDelete, walURL(e.sid, "/", body["walletId"].(string))+"?force=true", nil, bearer(e.u.AccessToken))
+	require.Equal(e.s.t, http.StatusNoContent, res.Status, string(res.Body))
+	return a
+}
+
 func (e *assetEnv) must(body map[string]any) assetBody {
 	e.s.t.Helper()
+	if body["kind"] == "RECEIVABLE" && body["walletId"] == nil {
+		body["walletId"] = e.lendWallet(body)
+	}
 	res := e.post(body)
 	require.Equal(e.s.t, http.StatusCreated, res.Status, string(res.Body))
 	var a assetBody
@@ -239,7 +268,8 @@ func TestManualAssetUpdateAndHistory(t *testing.T) {
 	})
 
 	t.Run("currency changes until the first settlement", func(t *testing.T) {
-		owed := e.must(map[string]any{"kind": "RECEIVABLE", "name": "Loan", "currentValue": "100"})
+		// A receivable always has its lend transaction, so its currency is locked from the start: use a debt.
+		owed := e.must(debt("Loan", "100"))
 		require.Equal(t, http.StatusOK, e.patch(owed.ID, map[string]any{"currency": "EUR"}).Status)
 		require.Equal(t, http.StatusOK, e.patch(owed.ID, map[string]any{"currency": "usd"}).Status)
 		require.Equal(t, http.StatusCreated, e.settle(owed.ID, map[string]any{"walletId": e.a.ID, "amount": "10"}).Status)
@@ -373,7 +403,7 @@ func TestSettlements(t *testing.T) {
 		l := e.list("?types=TRANSFER&q=credit")
 		require.Len(t, l.Items, 1)
 		assert.Equal(t, "Payment of Credit card", *l.Items[0].Title)
-		assert.Len(t, e.list("?q=sam&types=TRANSFER").Items, 1, "by counterparty name")
+		assert.Len(t, e.list("?q=sam&types=TRANSFER").Items, 2, "by counterparty name: the money lent and its repayment")
 		sm := e.summary("?types=EXPENSE,TRANSFER")
 		var transfer, expense = dec("0"), dec("0")
 		for _, d := range sm.Items {
@@ -509,4 +539,59 @@ func TestManualAssetsAreSpaceScoped(t *testing.T) {
 		res := s.Do(http.MethodPost, assetURL(e.sid), debt("Member's", "5"), bearer(member.AccessToken))
 		require.Equal(t, http.StatusCreated, res.Status, string(res.Body))
 	})
+}
+
+func TestReceivableCreateDeductsWallet(t *testing.T) {
+	s := NewTestServer(t)
+	e := newAssetEnv(t, s)
+	var balBefore string
+	for _, w := range s.walletList(e.u, e.sid).Items {
+		if w.ID == e.a.ID {
+			balBefore = w.Balance
+		}
+	}
+
+	t.Run("walletId is required", func(t *testing.T) {
+		res := e.post(map[string]any{"kind": "RECEIVABLE", "name": "Loan", "currentValue": "100"})
+		require.Equal(t, http.StatusBadRequest, res.Status, string(res.Body))
+	})
+	t.Run("currency must match", func(t *testing.T) {
+		res := e.post(map[string]any{"kind": "RECEIVABLE", "name": "Loan", "currentValue": "100", "currency": "IDR", "walletId": e.a.ID})
+		require.Equal(t, http.StatusUnprocessableEntity, res.Status, string(res.Body))
+	})
+	t.Run("creates and deducts", func(t *testing.T) {
+		e.must(map[string]any{"kind": "RECEIVABLE", "name": "Loan", "currentValue": "100", "walletId": e.a.ID})
+		for _, w := range s.walletList(e.u, e.sid).Items {
+			if w.ID == e.a.ID {
+				assert.True(t, dec(balBefore).Sub(dec("100")).Equal(dec(w.Balance)), w.Balance)
+			}
+		}
+	})
+}
+
+func TestReceivableListFilters(t *testing.T) {
+	s := NewTestServer(t)
+	e := newAssetEnv(t, s)
+	a := e.must(map[string]any{"kind": "RECEIVABLE", "name": "From A", "currentValue": "100", "walletId": e.a.ID})
+	e.must(map[string]any{"kind": "RECEIVABLE", "name": "From B", "currentValue": "50", "walletId": e.b.ID})
+	require.Equal(t, http.StatusCreated, e.settle(a.ID, map[string]any{"walletId": e.a.ID, "amount": "100"}).Status)
+
+	names := func(q string) []string {
+		var l assetList
+		res := s.Get(assetURL(e.sid)+"?kind=RECEIVABLE"+q, bearer(e.u.AccessToken))
+		require.Equal(t, http.StatusOK, res.Status, string(res.Body))
+		res.JSON(t, &l)
+		var out []string
+		for _, it := range l.Items {
+			out = append(out, it.Name)
+			require.NotNil(t, it.LentFrom)
+		}
+		return out
+	}
+	assert.ElementsMatch(t, []string{"From A", "From B"}, names(""))
+	assert.Equal(t, []string{"From A"}, names("&status=PAID"))
+	assert.Equal(t, []string{"From B"}, names("&status=UNPAID"))
+	assert.Equal(t, []string{"From B"}, names("&walletId="+e.b.ID))
+	assert.Empty(t, names("&status=PAID&walletId="+e.b.ID))
+	assert.Equal(t, http.StatusBadRequest, s.Get(assetURL(e.sid)+"?status=x", bearer(e.u.AccessToken)).Status)
 }

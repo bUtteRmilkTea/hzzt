@@ -42,6 +42,7 @@ const (
 	CodeSettlementCurrency   = "SETTLEMENT_CURRENCY_MISMATCH"
 	CodeAssetCurrencyLocked  = "MANUAL_ASSET_CURRENCY_LOCKED"
 	CodeValueChangeNotFound  = "VALUE_CHANGE_NOT_FOUND"
+	CodeUseAssetDelete       = "USE_ASSET_DELETE"
 	CodeValueChangedSince    = "VALUE_CHANGED_SINCE"
 	CodeUseSettlementDelete  = "USE_SETTLEMENT_DELETE"
 	CodeCannotRevertInitial  = "CANNOT_REVERT_INITIAL_VALUE"
@@ -86,6 +87,20 @@ type Asset struct {
 	History []sqlc.ManualAssetValueChange // newest first; only filled by Get
 	// RealizedGain is the gain of the asset's sales so far (fixed assets; zero without a sale).
 	RealizedGain decimal.Decimal
+	// LentFrom is the wallet a receivable was lent from (nil for other kinds and for receivables that predate it).
+	LentFrom *Lender
+}
+
+// Lender is the wallet money was lent from.
+type Lender struct {
+	ID         uuid.UUID
+	Name, Icon string
+}
+
+// ListFilter narrows a list. Status is "", "PAID" (nothing outstanding) or "UNPAID"; WalletID keeps receivables lent from that wallet.
+type ListFilter struct {
+	Kind, Status string
+	WalletID     uuid.UUID
 }
 
 // realizedGains maps each fixed asset of the space to the gain of its sales.
@@ -106,9 +121,11 @@ type CreateInput struct {
 	Kind, Name, Icon string
 	Currency         string // "" → the space's base currency
 	CurrentValue     decimal.Decimal
-	Counterparty     *string
-	DueDate          *time.Time
-	Note             *string
+	// WalletID is the wallet the money is lent from; required for a RECEIVABLE, ignored otherwise.
+	WalletID     uuid.UUID
+	Counterparty *string
+	DueDate      *time.Time
+	Note         *string
 }
 
 // Create stores an asset and writes its first value-history row.
@@ -129,14 +146,52 @@ func (s *Service) Create(ctx context.Context, space sqlc.Space, userID uuid.UUID
 		if err != nil {
 			return err
 		}
-		return q.InsertValueChange(ctx, sqlc.InsertValueChangeParams{
+		if err := q.InsertValueChange(ctx, sqlc.InsertValueChangeParams{
 			AssetID: a.ID, PreviousValue: decimal.Zero, NewValue: a.CurrentValue, Reason: ReasonManual,
-		})
+		}); err != nil {
+			return err
+		}
+		if in.Kind != KindReceivable {
+			return nil
+		}
+		return s.lend(ctx, tx, space.ID, userID, a, in.WalletID)
 	})
 	if err != nil {
 		return Asset{}, err
 	}
 	return s.Get(ctx, space.ID, a.ID)
+}
+
+// lend takes the money owed out of the wallet: an outgoing TRANSFER tied to the asset
+// (system key RECEIVABLE_LENT), applied to the ledger in the caller's database transaction.
+func (s *Service) lend(ctx context.Context, tx pgx.Tx, spaceID, userID uuid.UUID, a sqlc.ManualAsset, walletID uuid.UUID) error {
+	q := s.q.WithTx(tx)
+	w, err := q.GetWallet(ctx, sqlc.GetWalletParams{ID: walletID, SpaceID: spaceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errWalletNF
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(strings.TrimSpace(w.Currency), strings.TrimSpace(a.Currency)) {
+		return apperror.Unprocessable(CodeSettlementCurrency, "The wallet and the asset must use the same currency").
+			WithDetails(map[string]any{"walletCurrency": strings.TrimSpace(w.Currency), "assetCurrency": strings.TrimSpace(a.Currency)})
+	}
+	who := a.Name
+	if a.CounterpartyName != nil {
+		who = *a.CounterpartyName
+	}
+	title, dir, key := "Money lent to "+who, ledger.SettlementOut, transactions.SystemKeyReceivableLent
+	t, err := q.CreateTransaction(ctx, sqlc.CreateTransactionParams{
+		SpaceID: spaceID, Type: ledger.TypeTransfer, Title: &title,
+		Amount: a.CurrentValue, Currency: w.Currency, WalletID: uuid.NullUUID{UUID: w.ID, Valid: true},
+		OccurredAt: s.now().UTC(), CreatedByID: userID,
+		ManualAssetID: uuid.NullUUID{UUID: a.ID, Valid: true}, SettlementDirection: &dir, SystemKey: &key,
+	})
+	if err != nil {
+		return err
+	}
+	return ledger.Apply(ctx, tx, t)
 }
 
 // ListResult is a list of assets with their converted totals per kind.
@@ -146,10 +201,10 @@ type ListResult struct {
 }
 
 // List returns the space's assets (kind "" means all) and their totals in the base currency.
-func (s *Service) List(ctx context.Context, spaceID uuid.UUID, kind string) (ListResult, error) {
+func (s *Service) List(ctx context.Context, spaceID uuid.UUID, f ListFilter) (ListResult, error) {
 	var k *string
-	if kind != "" {
-		k = &kind
+	if f.Kind != "" {
+		k = &f.Kind
 	}
 	rows, err := s.q.ListManualAssets(ctx, sqlc.ListManualAssetsParams{SpaceID: spaceID, Kind: k})
 	if err != nil {
@@ -163,10 +218,25 @@ func (s *Service) List(ctx context.Context, spaceID uuid.UUID, kind string) (Lis
 	if err != nil {
 		return ListResult{}, err
 	}
+	lenders, err := s.q.ListReceivableLenders(ctx, spaceID)
+	if err != nil {
+		return ListResult{}, err
+	}
+	lentFrom := make(map[uuid.UUID]*Lender, len(lenders))
+	for _, l := range lenders {
+		lentFrom[l.AssetID.UUID] = &Lender{ID: l.WalletID, Name: l.WalletName, Icon: l.WalletIcon}
+	}
 	res := ListResult{Items: make([]Asset, 0, len(rows)), Totals: map[string]currency.AggregateResult{}}
 	byKind := map[string][]currency.MoneyItem{}
 	for _, r := range rows {
-		res.Items = append(res.Items, Asset{ManualAsset: r, RealizedGain: gains[r.ID]})
+		lf := lentFrom[r.ID]
+		if f.Status == "PAID" && !r.CurrentValue.IsZero() || f.Status == "UNPAID" && r.CurrentValue.IsZero() {
+			continue
+		}
+		if f.WalletID != uuid.Nil && (lf == nil || lf.ID != f.WalletID) {
+			continue
+		}
+		res.Items = append(res.Items, Asset{ManualAsset: r, RealizedGain: gains[r.ID], LentFrom: lf})
 		byKind[r.Kind] = append(byKind[r.Kind], currency.MoneyItem{Label: r.Name, Amount: r.CurrentValue, Currency: r.Currency})
 	}
 	for kind, items := range byKind {
@@ -403,6 +473,9 @@ func (s *Service) DeleteSettlement(ctx context.Context, spaceID, assetID, txnID 
 		}
 		if err != nil {
 			return err
+		}
+		if old.SystemKey != nil && *old.SystemKey == transactions.SystemKeyReceivableLent {
+			return apperror.Unprocessable(CodeUseAssetDelete, "This is the money lent when the asset was created: delete the asset instead")
 		}
 		a, err := q.GetManualAssetAnyForUpdate(ctx, sqlc.GetManualAssetAnyForUpdateParams{ID: old.ManualAssetID.UUID, SpaceID: spaceID})
 		if err != nil {

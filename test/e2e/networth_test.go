@@ -57,7 +57,7 @@ func buildFixture(t *testing.T, s *TestServer) (*assetEnv, *invEnv) {
 	ie.must(map[string]any{"assetType": "ID_STOCK", "name": "BBCA", "symbol": "BBCA", "avgBuyPrice": "7000", "manualPrice": "8000", "details": map[string]any{"lots": 1}})
 
 	e.must(map[string]any{"kind": "FIXED_ASSET", "name": "Car", "currentValue": "160000000", "currency": "IDR"})
-	e.must(map[string]any{"kind": "RECEIVABLE", "name": "Loan to Sam", "currentValue": "100", "currency": "EUR"})
+	e.mustWithoutWallet(map[string]any{"kind": "RECEIVABLE", "name": "Loan to Sam", "currentValue": "100", "currency": "EUR"})
 	e.must(debt("Credit card", "500"))
 	return e, ie
 }

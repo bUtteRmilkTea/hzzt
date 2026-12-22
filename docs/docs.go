@@ -4676,6 +4676,18 @@ const docTemplate = `{
                         "description": "FIXED_ASSET, RECEIVABLE or LIABILITY",
                         "name": "kind",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "PAID (nothing outstanding) or UNPAID; ` + "`" + `totals` + "`" + ` then cover the filtered items",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only receivables lent from this wallet",
+                        "name": "walletId",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -4705,7 +4717,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "For a liability ` + "`" + `currentValue` + "`" + ` is the outstanding amount.",
+                "description": "For a liability ` + "`" + `currentValue` + "`" + ` is the outstanding amount. A receivable needs ` + "`" + `walletId` + "`" + `: the lent amount is deducted from that wallet by an outgoing transaction (systemKey RECEIVABLE_LENT); the wallet must use the asset's currency (422 SETTLEMENT_CURRENCY_MISMATCH).",
                 "consumes": [
                     "application/json"
                 ],
@@ -9995,6 +10007,14 @@ const docTemplate = `{
                         "LIABILITY"
                     ]
                 },
+                "lentFrom": {
+                    "description": "LentFrom is the wallet a receivable was lent from; null for other kinds and for receivables created before wallets were asked.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/manualassets.LenderDTO"
+                        }
+                    ]
+                },
                 "name": {
                     "type": "string"
                 },
@@ -10008,6 +10028,20 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "manualassets.LenderDTO": {
+            "type": "object",
+            "properties": {
+                "icon": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }
@@ -10190,6 +10224,10 @@ const docTemplate = `{
                 "note": {
                     "type": "string",
                     "maxLength": 2000
+                },
+                "walletId": {
+                    "description": "WalletID is the wallet the money is lent from; required for a RECEIVABLE (the amount is deducted from it), ignored otherwise.",
+                    "type": "string"
                 }
             }
         },
@@ -11407,7 +11445,8 @@ const docTemplate = `{
                     "enum": [
                         "OPENING_BALANCE",
                         "BALANCE_TOP_UP",
-                        "BALANCE_ADJUSTMENT"
+                        "BALANCE_ADJUSTMENT",
+                        "RECEIVABLE_LENT"
                     ]
                 },
                 "title": {

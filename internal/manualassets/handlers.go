@@ -89,8 +89,17 @@ type AssetDTO struct {
 	UnrealizedGain *money.Amount    `json:"unrealizedGain,omitempty" swaggertype:"string"`
 	RealizedGain   *money.Amount    `json:"realizedGain,omitempty" swaggertype:"string"`
 	History        []ValueChangeDTO `json:"history,omitempty"` // detail only, newest first
-	CreatedAt      time.Time        `json:"createdAt"`
-	UpdatedAt      time.Time        `json:"updatedAt"`
+	// LentFrom is the wallet a receivable was lent from; null for other kinds and for receivables created before wallets were asked.
+	LentFrom  *LenderDTO `json:"lentFrom"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+}
+
+// LenderDTO is the wallet money was lent from.
+type LenderDTO struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Icon string    `json:"icon"`
 }
 
 func toDTO(a Asset) AssetDTO {
@@ -101,6 +110,9 @@ func toDTO(a Asset) AssetDTO {
 	if a.DueDate != nil {
 		s := a.DueDate.Format("2006-01-02")
 		d.DueDate = &s
+	}
+	if a.LentFrom != nil {
+		d.LentFrom = &LenderDTO{ID: a.LentFrom.ID, Name: a.LentFrom.Name, Icon: a.LentFrom.Icon}
 	}
 	if a.Kind == KindFixedAsset {
 		cb, ug, rg := money.NewAmount(a.CostBasis, a.Currency), money.NewAmount(a.CurrentValue.Sub(a.CostBasis), a.Currency), money.NewAmount(a.RealizedGain, a.Currency)
@@ -148,6 +160,8 @@ type createRequest struct {
 	CurrentValue     *decimal.Decimal `json:"currentValue" validate:"required" swaggertype:"string" example:"500"`
 	CounterpartyName *string          `json:"counterpartyName" validate:"omitempty,max=120"`
 	DueDate          *string          `json:"dueDate" validate:"omitempty,max=10" example:"2026-12-31"`
+	// WalletID is the wallet the money is lent from; required for a RECEIVABLE (the amount is deducted from it), ignored otherwise.
+	WalletID *uuid.UUID `json:"walletId"`
 	// EstimatedAnnualChangePct is removed: accepted and ignored for one release (old clients).
 	// Deprecated: remove next release.
 	EstimatedAnnualChangePct json.RawMessage `json:"estimatedAnnualChangePct,omitempty" swaggerignore:"true"`
@@ -307,6 +321,8 @@ func assetID(r *http.Request) (uuid.UUID, error) {
 //	@Produce		json
 //	@Param			spaceId	path		string	true	"Space ID"
 //	@Param			kind	query		string	false	"FIXED_ASSET, RECEIVABLE or LIABILITY"
+//	@Param			status	query		string	false	"PAID (nothing outstanding) or UNPAID; `totals` then cover the filtered items"
+//	@Param			walletId	query	string	false	"Only receivables lent from this wallet"
 //	@Success		200		{object}	ListResponse
 //	@Failure		400		{object}	httpx.ErrorEnvelope
 //	@Failure		404		{object}	httpx.ErrorEnvelope
@@ -317,7 +333,23 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, apperror.Validation("Validation failed", map[string]any{"kind": "must be one of: FIXED_ASSET RECEIVABLE LIABILITY"}))
 		return
 	}
-	res, err := h.svc.List(r.Context(), spaces.SpaceIDFromContext(r.Context()), kind)
+	f := ListFilter{Kind: kind, Status: strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("status")))}
+	bad := map[string]any{}
+	if f.Status != "" && f.Status != "PAID" && f.Status != "UNPAID" {
+		bad["status"] = "must be one of: PAID UNPAID"
+	}
+	if wid := strings.TrimSpace(r.URL.Query().Get("walletId")); wid != "" {
+		id, perr := uuid.Parse(wid)
+		if perr != nil {
+			bad["walletId"] = "must be a valid id"
+		}
+		f.WalletID = id
+	}
+	if len(bad) > 0 {
+		httpx.WriteError(w, r, apperror.Validation("Validation failed", bad))
+		return
+	}
+	res, err := h.svc.List(r.Context(), spaces.SpaceIDFromContext(r.Context()), f)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -332,7 +364,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // create godoc
 //
 //	@Summary		Create a fixed asset, a receivable (money owed to me) or a liability (debt)
-//	@Description	For a liability `currentValue` is the outstanding amount.
+//	@Description	For a liability `currentValue` is the outstanding amount. A receivable needs `walletId`: the lent amount is deducted from that wallet by an outgoing transaction (systemKey RECEIVABLE_LENT); the wallet must use the asset's currency (422 SETTLEMENT_CURRENCY_MISMATCH).
 //	@Tags			manual-assets
 //	@Security		BearerAuth
 //	@Accept			json
@@ -365,6 +397,13 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	in.Counterparty = cleanText(f, "counterpartyName", req.CounterpartyName, 60)
 	in.Note = cleanText(f, "note", req.Note, 1000)
 	in.DueDate = parseDate(f, "dueDate", req.DueDate)
+	if req.Kind == KindReceivable {
+		if req.WalletID == nil || *req.WalletID == uuid.Nil {
+			f["walletId"] = "is required: the wallet the money is lent from"
+		} else {
+			in.WalletID = *req.WalletID
+		}
+	}
 	if len(req.EstimatedAnnualChangePct) > 0 {
 		log.Warn().Str("where", "create").Msg("deprecated request field ignored: estimatedAnnualChangePct")
 	}

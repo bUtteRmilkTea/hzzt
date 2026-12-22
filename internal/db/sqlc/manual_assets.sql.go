@@ -418,6 +418,46 @@ func (q *Queries) ListManualAssets(ctx context.Context, arg ListManualAssetsPara
 	return items, nil
 }
 
+const listReceivableLenders = `-- name: ListReceivableLenders :many
+SELECT t.manual_asset_id AS asset_id, w.id AS wallet_id, w.name AS wallet_name, w.icon AS wallet_icon
+FROM transactions t
+JOIN wallets w ON w.id = t.wallet_id
+WHERE t.space_id = $1 AND t.system_key = 'RECEIVABLE_LENT' AND t.manual_asset_id IS NOT NULL
+`
+
+type ListReceivableLendersRow struct {
+	AssetID    uuid.NullUUID `json:"asset_id"`
+	WalletID   uuid.UUID     `json:"wallet_id"`
+	WalletName string        `json:"wallet_name"`
+	WalletIcon string        `json:"wallet_icon"`
+}
+
+// The wallet each receivable was lent from (its RECEIVABLE_LENT transaction).
+func (q *Queries) ListReceivableLenders(ctx context.Context, spaceID uuid.UUID) ([]ListReceivableLendersRow, error) {
+	rows, err := q.db.Query(ctx, listReceivableLenders, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReceivableLendersRow{}
+	for rows.Next() {
+		var i ListReceivableLendersRow
+		if err := rows.Scan(
+			&i.AssetID,
+			&i.WalletID,
+			&i.WalletName,
+			&i.WalletIcon,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listValueChanges = `-- name: ListValueChanges :many
 SELECT id, asset_id, previous_value, new_value, reason, transaction_id, changed_at, asset_transaction_id FROM manual_asset_value_changes WHERE asset_id = $1 ORDER BY changed_at DESC, id DESC
 `

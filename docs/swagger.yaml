@@ -1846,6 +1846,11 @@ definitions:
         - RECEIVABLE
         - LIABILITY
         type: string
+      lentFrom:
+        allOf:
+        - $ref: '#/definitions/manualassets.LenderDTO'
+        description: LentFrom is the wallet a receivable was lent from; null for other
+          kinds and for receivables created before wallets were asked.
       name:
         type: string
       note:
@@ -1855,6 +1860,15 @@ definitions:
       unrealizedGain:
         type: string
       updatedAt:
+        type: string
+    type: object
+  manualassets.LenderDTO:
+    properties:
+      icon:
+        type: string
+      id:
+        type: string
+      name:
         type: string
     type: object
   manualassets.ListResponse:
@@ -1983,6 +1997,10 @@ definitions:
         type: string
       note:
         maxLength: 2000
+        type: string
+      walletId:
+        description: WalletID is the wallet the money is lent from; required for a
+          RECEIVABLE (the amount is deducted from it), ignored otherwise.
         type: string
     required:
     - currentValue
@@ -2859,6 +2877,7 @@ definitions:
         - OPENING_BALANCE
         - BALANCE_TOP_UP
         - BALANCE_ADJUSTMENT
+        - RECEIVABLE_LENT
         type: string
       title:
         type: string
@@ -6614,6 +6633,15 @@ paths:
         in: query
         name: kind
         type: string
+      - description: PAID (nothing outstanding) or UNPAID; `totals` then cover the
+          filtered items
+        in: query
+        name: status
+        type: string
+      - description: Only receivables lent from this wallet
+        in: query
+        name: walletId
+        type: string
       produces:
       - application/json
       responses:
@@ -6637,7 +6665,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: For a liability `currentValue` is the outstanding amount.
+      description: 'For a liability `currentValue` is the outstanding amount. A receivable
+        needs `walletId`: the lent amount is deducted from that wallet by an outgoing
+        transaction (systemKey RECEIVABLE_LENT); the wallet must use the asset''s
+        currency (422 SETTLEMENT_CURRENCY_MISMATCH).'
       parameters:
       - description: Space ID
         in: path

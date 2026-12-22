@@ -84,3 +84,10 @@ FROM manual_asset_transactions t
 JOIN manual_assets a ON a.id = t.asset_id
 WHERE a.space_id = $1 AND a.deleted_at IS NULL AND t.kind = 'SELL'
 GROUP BY t.asset_id;
+
+-- name: ListReceivableLenders :many
+-- The wallet each receivable was lent from (its RECEIVABLE_LENT transaction).
+SELECT t.manual_asset_id AS asset_id, w.id AS wallet_id, w.name AS wallet_name, w.icon AS wallet_icon
+FROM transactions t
+JOIN wallets w ON w.id = t.wallet_id
+WHERE t.space_id = $1 AND t.system_key = 'RECEIVABLE_LENT' AND t.manual_asset_id IS NOT NULL;

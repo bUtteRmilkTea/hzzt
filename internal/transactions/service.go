@@ -178,6 +178,7 @@ const (
 	SystemKeyOpeningBalance    = "OPENING_BALANCE"
 	SystemKeyBalanceTopUp      = "BALANCE_TOP_UP"
 	SystemKeyBalanceAdjustment = "BALANCE_ADJUSTMENT"
+	SystemKeyReceivableLent    = "RECEIVABLE_LENT"
 )
 
 // TopUp adds money to a wallet. It is an ADJUSTMENT IN without a category, not an
